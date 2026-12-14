@@ -15,6 +15,10 @@ export const TENANT_SCOPED_MODELS = new Set<string>([
   // Phase 3: the asset data plane is per-company.
   'Asset',
   'AssetFieldValue',
+  // Act documents (0103). Both rows carry companyId. Reading them still
+  // requires asset.write at the HTTP layer; the middleware only pins tenant.
+  'Act',
+  'ActItem',
   // Edit history (0098); denormalised companyId, same pattern as PasswordVersion.
   'AssetVersion',
   'Relation',

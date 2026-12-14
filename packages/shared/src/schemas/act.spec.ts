@@ -1,0 +1,75 @@
+import { createActSchema, updateActSchema } from './act.js';
+
+const header = {
+  number: 'A-1',
+  eventAt: '2026-12-14T09:00:00.000Z',
+  kind: 'v2',
+  organizationId: null,
+  previousUserId: null,
+  nextUserId: null,
+  originId: null,
+  destinationId: null,
+  items: [] as { assetId: string; position: number }[],
+};
+
+const assetA = '11111111-1111-4111-8111-111111111111';
+const assetB = '22222222-2222-4222-8222-222222222222';
+
+describe('act input', () => {
+  it('accepts a draft header with ordered lines', () => {
+    const parsed = createActSchema.parse({
+      ...header,
+      items: [
+        { assetId: assetA, position: 1 },
+        { assetId: assetB, position: 2 },
+      ],
+    });
+    expect(parsed.items).toHaveLength(2);
+  });
+
+  it('rejects the same equipment twice and a repeated position', () => {
+    expect(
+      createActSchema.safeParse({
+        ...header,
+        items: [
+          { assetId: assetA, position: 1 },
+          { assetId: assetA, position: 2 },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      createActSchema.safeParse({
+        ...header,
+        items: [
+          { assetId: assetA, position: 1 },
+          { assetId: assetB, position: 1 },
+        ],
+      }).success,
+    ).toBe(false);
+  });
+
+  it('rejects a gap in positions', () => {
+    expect(
+      createActSchema.safeParse({
+        ...header,
+        items: [
+          { assetId: assetA, position: 1 },
+          { assetId: assetB, position: 3 },
+        ],
+      }).success,
+    ).toBe(false);
+  });
+
+  it('rejects system fields, including posted status and expected version', () => {
+    expect(createActSchema.safeParse({ ...header, status: 'posted' }).success).toBe(false);
+    expect(updateActSchema.safeParse({ version: 1, status: 'posted' }).success).toBe(false);
+    expect(updateActSchema.safeParse({ version: 1, archivedAt: null }).success).toBe(false);
+    expect(updateActSchema.safeParse({ version: 1, authorId: assetA }).success).toBe(false);
+    expect(
+      updateActSchema.safeParse({
+        version: 1,
+        items: [{ assetId: assetA, position: 1, expectedVersion: 4 }],
+      }).success,
+    ).toBe(false);
+  });
+});
