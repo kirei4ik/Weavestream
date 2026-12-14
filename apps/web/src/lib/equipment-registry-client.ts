@@ -27,6 +27,52 @@ export function normalizeEquipmentCode(raw: unknown): string | null {
   return EQUIPMENT_CODE_PATTERN.test(value) ? value : null;
 }
 
+/** Verified codes of one asset: the only codes a label may print. */
+export type EquipmentAssetCodes =
+  | { kind: 'codes'; primary: string | null; codes: string[] }
+  | { kind: 'unavailable' };
+
+/**
+ * Asks the registry which codes are published for this asset. The printer
+ * uses the primary code as the permanent address; an empty answer means the
+ * number is not confirmed yet and nothing may be printed.
+ */
+export async function lookupAssetCodes(
+  companyId: string,
+  assetId: string,
+  { baseUrl, token, timeoutMs = 2000, fetchImpl = fetch }: EquipmentRegistryOptions,
+): Promise<EquipmentAssetCodes> {
+  if (!baseUrl || !token) return { kind: 'unavailable' };
+  const url = `${baseUrl.replace(/\/+$/, '')}/v1/by-target?companyId=${encodeURIComponent(companyId)}&assetId=${encodeURIComponent(assetId)}`;
+  let response: Response;
+  try {
+    response = await fetchImpl(url, {
+      method: 'GET',
+      headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch {
+    return { kind: 'unavailable' };
+  }
+  if (response.status !== 200) return { kind: 'unavailable' };
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    return { kind: 'unavailable' };
+  }
+  if (!payload || typeof payload !== 'object') return { kind: 'unavailable' };
+  const record = payload as Record<string, unknown>;
+  const codes = Array.isArray(record.codes)
+    ? record.codes
+        .map((entry) => (entry && typeof entry === 'object' ? (entry as Record<string, unknown>).code : null))
+        .filter((code): code is string => typeof code === 'string' && code.length > 0)
+    : [];
+  const primary = typeof record.code === 'string' && record.code.length > 0 ? record.code : null;
+  return { kind: 'codes', primary, codes };
+}
+
 /**
  * Asks the registry for the current target of a code. The registry does not
  * know about users: it answers for verified codes only, with a company and an

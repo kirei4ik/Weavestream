@@ -178,6 +178,35 @@ export class EquipmentRegistry {
     return { code: key, state: 'verified', companyId: row.companyId, assetId: row.assetId };
   }
 
+  /**
+   * Internal reverse lookup used by the label printer: the verified codes of
+   * one asset. Pending, retired, foreign and unknown targets all answer with
+   * an empty list, and no identity UUID or state leaves the service — a label
+   * may only be printed for a code the registry actually publishes.
+   */
+  byTarget({ companyId, assetId } = {}) {
+    if (typeof companyId !== 'string' || !companyId) {
+      throw new RegistryError('invalid_target', 'companyId is required.', 400);
+    }
+    if (typeof assetId !== 'string' || !assetId) {
+      throw new RegistryError('invalid_target', 'assetId is required.', 400);
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT c.key AS code, c.role
+           FROM identity i JOIN code c ON c.identity_id = i.id
+          WHERE i.state = 'verified' AND i.company_id = ? AND i.asset_id = ?
+          ORDER BY CASE c.role WHEN 'primary' THEN 0 ELSE 1 END, c.key`,
+      )
+      .all(companyId, assetId);
+    return {
+      companyId,
+      assetId,
+      code: rows.find((r) => r.role === 'primary')?.code ?? null,
+      codes: rows.map((r) => ({ code: r.code, role: r.role })),
+    };
+  }
+
   /** Adds an old code as an alias of the same identity, in the same unique domain. */
   alias({ identityId, code } = {}) {
     if (typeof identityId !== 'string' || !UUID_PATTERN.test(identityId)) {

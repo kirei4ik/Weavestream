@@ -129,3 +129,36 @@ test('HTTP API: a missing token disables the API instead of opening it', async (
     await server.close();
   }
 });
+
+test('HTTP API: by-target answers only the codes of a verified asset', async () => {
+  const { registry } = openTestRegistry();
+  const server = await startTestServer(registry, { token: TOKEN });
+  try {
+    const target = { companyId: 'company-a', assetId: 'asset-a' };
+    // pending — the label must not print anything yet
+    const reserved = await call(server.base, 'reserve', { method: 'POST', body: { code: 'IT-00042', ...target } });
+    assert.equal(reserved.status, 201);
+    const beforeConfirm = await call(server.base, `by-target?companyId=company-a&assetId=asset-a`);
+    assert.equal(beforeConfirm.status, 200);
+    assert.equal(beforeConfirm.body.code, null, 'a pending code is not printable');
+    assert.deepEqual(beforeConfirm.body.codes, []);
+
+    await call(server.base, 'confirm', { method: 'POST', body: { code: 'IT-00042', ...target } });
+    await call(server.base, 'alias', { method: 'POST', body: { identityId: reserved.body.identityId, code: 'IT-00099' } });
+    const confirmed = await call(server.base, `by-target?companyId=company-a&assetId=asset-a`);
+    assert.equal(confirmed.body.code, 'IT-00042', 'the primary code is the printable one');
+    assert.deepEqual(confirmed.body.codes.map((c) => c.role), ['primary', 'alias']);
+    assert.equal(confirmed.body.codes[0].identityId, undefined, 'by-target never leaks the identity UUID');
+
+    const other = await call(server.base, `by-target?companyId=company-b&assetId=asset-a`);
+    assert.deepEqual(other.body.codes, [], 'another company never sees the codes');
+
+    await call(server.base, 'retire', { method: 'POST', body: { code: 'IT-00042' } });
+    const retired = await call(server.base, `by-target?companyId=company-a&assetId=asset-a`);
+    assert.deepEqual(retired.body.codes, [], 'a retired device is not printable');
+
+    assert.equal((await call(server.base, 'by-target?companyId=&assetId=')).status, 400);
+  } finally {
+    await server.close();
+  }
+});

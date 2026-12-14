@@ -122,6 +122,12 @@ export function createRegistryServer({ registry, token, log = () => {} }) {
         case 'POST retire':
           status = 200;
           return json(res, status, registry.retire(body));
+        case 'GET by-target':
+          status = 200;
+          return json(res, status, registry.byTarget({
+            companyId: url.searchParams.get('companyId') ?? '',
+            assetId: url.searchParams.get('assetId') ?? '',
+          }));
         case 'GET resolve':
           status = 200;
           return json(res, status, registry.resolve({ code: url.searchParams.get('code') ?? '' }));

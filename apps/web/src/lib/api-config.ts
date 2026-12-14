@@ -47,6 +47,14 @@ export const EQUIPMENT_REGISTRY_URL = process.env.EQUIPMENT_REGISTRY_URL ?? '';
 export const EQUIPMENT_REGISTRY_TOKEN = process.env.EQUIPMENT_REGISTRY_TOKEN ?? '';
 export const EQUIPMENT_REGISTRY_TIMEOUT_MS = timeoutFromEnv(process.env.EQUIPMENT_REGISTRY_TIMEOUT_MS);
 
+/**
+ * Permanent equipment address printed on the sticker (task 01). The domain is
+ * the owner's decision (14.12.2026): a speaking host separate from the app,
+ * so a sticker survives a change of application domain. Only the scheme and
+ * host are printed; the code is appended as a single path segment.
+ */
+export const EQUIPMENT_ID_BASE_URL = process.env.EQUIPMENT_ID_BASE_URL ?? 'https://asset.profitreid.ru';
+
 /** A bad value must not turn a scan into a 500: fall back to the default. */
 function timeoutFromEnv(raw: string | undefined): number {
   const parsed = Number(raw ?? 2000);
