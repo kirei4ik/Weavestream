@@ -53,6 +53,7 @@ export function ActEditor({
         layoutSlug: item.layoutSlug,
         position: item.position,
         expectedVersion: item.expectedVersion,
+        movementId: item.movementId,
       })) ?? [],
   );
   const [version, setVersion] = useState(act?.version ?? 1);
@@ -101,6 +102,7 @@ export function ActEditor({
         layoutSlug: item.layoutSlug,
         position: item.position,
         expectedVersion: item.expectedVersion,
+        movementId: item.movementId,
       })),
     );
     router.refresh();
@@ -158,9 +160,12 @@ export function ActEditor({
             <span style={{ color: 'var(--muted)', fontSize: 12 }}>
               {line.expectedVersion === null ? 'version on save' : `v${line.expectedVersion}`}
             </span>
+            {line.movementId && (
+              <a href={`/admin/companies/${companyId}/assets/${line.movementId}`}>Movement</a>
+            )}
             <Btn kind="ghost" size="sm" disabled={locked || index === 0} onClick={() => setLines((cur) => moveActLine(cur, index, -1))}>Up</Btn>
             <Btn kind="ghost" size="sm" disabled={locked || index === lines.length - 1} onClick={() => setLines((cur) => moveActLine(cur, index, 1))}>Down</Btn>
-            <Btn kind="ghost" size="sm" disabled={locked} onClick={() => setLines((cur) => cur.filter((row) => row.assetId !== line.assetId).map((row, i) => ({ ...row, position: i + 1 })))}>Remove</Btn>
+            <Btn kind="ghost" size="sm" disabled={locked || Boolean(line.movementId)} onClick={() => setLines((cur) => cur.filter((row) => row.assetId !== line.assetId).map((row, i) => ({ ...row, position: i + 1 })))}>Remove</Btn>
           </div>
         ))}
         {!locked && (

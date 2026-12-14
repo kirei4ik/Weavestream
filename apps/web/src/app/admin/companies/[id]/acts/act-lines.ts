@@ -4,6 +4,8 @@ export type ActLineDraft = {
   layoutSlug: string;
   position: number;
   expectedVersion: number | null;
+  /** Posted movement this line is the basis of. Absent until that post. */
+  movementId?: string | null;
 };
 
 /** Move a line and renumber positions from 1. Saving does not post the act. */

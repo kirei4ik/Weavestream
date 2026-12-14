@@ -168,8 +168,22 @@ export const actItemSchema = z
     layoutSlug: z.string(),
     layoutName: z.string(),
     expectedVersion: z.number().int().min(0),
+    /** Movement this line is the basis of. Null until that movement is posted. */
+    movementId: z.guid().nullable(),
   })
   .strict();
+
+/** Body of POST .../assets/:id/post. Empty body keeps the previous post. */
+export const postMovementSchema = z.preprocess(
+  (value) => (value == null ? {} : value),
+  z
+    .object({
+      actItemId: z.guid().optional(),
+    })
+    .strict(),
+);
+
+export type PostMovementInput = z.infer<typeof postMovementSchema>;
 
 export const actSchema = z
   .object({
