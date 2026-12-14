@@ -272,6 +272,35 @@ export class SearchService {
       );
     }
 
+    // Movement names are act-level data. Hide those index rows unless the
+    // actor has asset.write in the row's company (SUPER_ADMIN, operator
+    // FULL, or a FULL membership). The predicate is in the WHERE so the
+    // LIMIT still pages over visible rows only.
+    const seesEveryMovement =
+      actor.role === 'SUPER_ADMIN' ||
+      (actor.role === 'OPERATOR' &&
+        (actor.globalAccess === 'FULL' || actor.globalAccess === undefined));
+    if (!seesEveryMovement) {
+      whereParts.push(Prisma.sql`(
+        si.entity_type <> 'asset'
+        OR NOT EXISTS (
+          SELECT 1 FROM asset_layouts l
+          WHERE l.id = si.layout_id AND l.slug = 'movement'
+        )
+        OR (
+          ${actor.role}::text <> 'CLIENT_USER'
+          AND EXISTS (
+            SELECT 1 FROM memberships m
+            WHERE m.user_id = ${actor.id}::uuid
+              AND m.company_id = si.company_id
+              AND m.role = 'FULL'
+              AND m.revoked_at IS NULL
+              AND (m.expires_at IS NULL OR m.expires_at > NOW())
+          )
+        )
+      )`);
+    }
+
     const where = Prisma.join(whereParts, ' AND ');
 
     // ---- ORDER BY + rank ----
