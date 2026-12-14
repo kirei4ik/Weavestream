@@ -146,6 +146,15 @@ enum UiAccent {
   TEAL
 }
 
+// Posting state of a movement journal row (migration 0102). Null on every
+// other asset. `legacy` is the backfill for rows that existed before posting.
+enum MovementPostingState {
+  draft
+  posted
+  cancelled
+  legacy
+}
+
 enum FieldType {
   TEXT
   TEXTAREA
@@ -757,6 +766,12 @@ model Asset {
   updatedBy      String?   @map("updated_by") @db.Uuid
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
+  // Movement journal only. Null for every other layout. Existing movement
+  // rows are backfilled to `legacy` and are not posted automatically.
+  postingState         MovementPostingState? @map("posting_state")
+  // Device `asset_versions.version` captured when the draft was saved.
+  // Posting compares it under the device row lock.
+  expectedAssetVersion Int?                  @map("expected_asset_version")
 
   // `onDelete: Restrict` — a layout with any asset cannot be hard-deleted,
   // only archived. This matches the builder's "archive" affordance.
@@ -801,6 +816,7 @@ model Asset {
   @@index([companyId, assetLayoutId, archivedAt])
   @@index([companyId, name])
   @@index([companyId, updatedAt])
+  @@index([companyId, postingState], map: "assets_company_id_posting_state_idx")
   @@map("assets")
 }
 

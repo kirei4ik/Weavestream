@@ -65,6 +65,13 @@ import { expandMatchValueVariants } from '../integrations/match-resolver.service
 import { hasEligibleNativeBinding } from '../integrations/reconstruction/native-binding-ownership.js';
 import { differenceDisplayValue, parseFieldDiffs } from '../integrations/field-diffs.js';
 import { sourceRecordUrl } from '../integrations/drivers/source-urls.js';
+import { actorCanReadMovements } from './movement-access.js';
+import { stampMovementExpectedVersion } from './movement-draft.js';
+import {
+  MOVEMENT_LAYOUT_SLUG,
+  movementMutationBlock,
+  systemFieldSlug,
+} from './movement-rules.js';
 
 export interface AuditMeta {
   ip: string;
@@ -819,6 +826,9 @@ export class AssetsService {
     options: Pick<AssetListOptions, 'layoutId' | 'q' | 'includeArchived' | 'fieldFilters'>,
   ): Promise<Prisma.AssetWhereInput> {
     const where: Prisma.AssetWhereInput = { companyId };
+    if (!(await actorCanReadMovements(this.prisma, actor, companyId))) {
+      where.assetLayout = { is: { slug: { not: MOVEMENT_LAYOUT_SLUG } } };
+    }
     if (!options.includeArchived) where.archivedAt = null;
     if (options.layoutId) where.assetLayoutId = options.layoutId;
     const terms = searchTerms(options.q);
@@ -1010,11 +1020,16 @@ export class AssetsService {
    * is a perfectly valid answer (e.g. brand new company).
    */
   async countsByLayout(
+    actor: AuthedUser,
     companyId: string,
   ): Promise<Record<string, number>> {
+    const where: Prisma.AssetWhereInput = { companyId, archivedAt: null };
+    if (!(await actorCanReadMovements(this.prisma, actor, companyId))) {
+      where.assetLayout = { is: { slug: { not: MOVEMENT_LAYOUT_SLUG } } };
+    }
     const rows = await this.prisma.asset.groupBy({
       by: ['assetLayoutId'],
-      where: { companyId, archivedAt: null },
+      where,
       _count: { _all: true },
     });
     const out: Record<string, number> = {};
@@ -1035,6 +1050,12 @@ export class AssetsService {
       },
     });
     if (!asset) throw new NotFoundException();
+    if (
+      asset.assetLayout.slug === MOVEMENT_LAYOUT_SLUG &&
+      !(await actorCanReadMovements(this.prisma, actor, companyId))
+    ) {
+      throw new NotFoundException();
+    }
     const serialized = this.serialize(asset, asset.assetLayout, asset.fieldValues, actor.role);
     serialized.isStarred = await this.stars.isStarred(actor.id, 'asset', id);
     await this.hydrateFileFields(companyId, [serialized]);
@@ -1152,6 +1173,10 @@ export class AssetsService {
     const layout = await this.loadLayout(input.assetLayoutId);
     if (layout.archivedAt)
       throw new BadRequestException('Cannot create assets on an archived layout');
+    const systemSlug = systemFieldSlug(input.fieldValues);
+    if (systemSlug) {
+      throw new BadRequestException(`"${systemSlug}" is a system field and cannot be set by the client.`);
+    }
 
     const validated = this.validateValues(layout, input.fieldValues, actor.role, 'write');
     await this.assertUniqueValues(layout, companyId, validated, null);
@@ -1163,80 +1188,79 @@ export class AssetsService {
       await this.assertExternalIdFree(companyId, input.externalId, input.externalSource ?? null, null);
     }
 
-    const asset = await this.prisma.$transaction(async (tx) => {
-      let created: Asset;
-      try {
-        created = await tx.asset.create({
-          data: {
-            companyId,
-            assetLayoutId: layout.id,
-            name,
-            externalId: input.externalId ?? null,
-            externalSource: input.externalSource ?? null,
-            createdBy: actor.id,
-            updatedBy: actor.id,
-          },
-        });
-      } catch (error) {
-        // Backstop for the `assertExternalIdFree` pre-check above: the
-        // 0062 partial identity indexes reject a concurrent claim of the
-        // same external identity. Surface the same 409 as the pre-check
-        // rather than a 500.
-        if (input.externalId && isUniqueConstraintError(error)) {
-          throw externalIdTakenConflict(input.externalId, input.externalSource ?? null);
-        }
-        throw error;
-      }
+    const { asset, audit } = await this.prisma.$transaction((tx) =>
+      this.createWithin(tx, actor, companyId, input, meta, layout, validated, name),
+    );
+    this.audit.dispatch(audit);
+    return this.get(actor, companyId, asset.id);
+  }
 
-      await this.persistFieldValues(
-        tx,
-        layout,
-        created.id,
-        companyId,
-        validated,
-        actor.id,
-        meta,
-      );
-      await this.linkFileFieldUploadsToAsset(
-        tx,
-        companyId,
-        created.id,
-        layout,
-        validated,
-      );
-      // Phase 6: rebuild search_index inside the same tx so the row
-      // only becomes discoverable after its field values are visible
-      // to the rest of the app.
-      await this.searchIndex.upsertAsset(tx, created.id, companyId);
-      // Version 1 ("initial version"), same transaction as the write.
-      await recordAssetVersion(tx, {
-        companyId,
-        assetId: created.id,
-        previous: null,
-        changedBy: actor.id,
+  /**
+   * Create an asset inside the caller's transaction. The audit row commits
+   * with the asset; the caller passes it to `audit.dispatch` after commit.
+   * A movement layout starts as a draft and records the equipment version
+   * it was written against.
+   */
+  async createWithin(
+    tx: Prisma.TransactionClient,
+    actor: AuthedUser,
+    companyId: string,
+    input: CreateAssetInput,
+    meta: AuditMeta,
+    layout: LayoutWithFields,
+    validated: Record<string, unknown>,
+    name: string,
+  ): Promise<{ asset: Asset; audit: PersistedAuditEntry }> {
+    let created: Asset;
+    try {
+      created = await tx.asset.create({
+        data: {
+          companyId,
+          assetLayoutId: layout.id,
+          name,
+          externalId: input.externalId ?? null,
+          externalSource: input.externalSource ?? null,
+          createdBy: actor.id,
+          updatedBy: actor.id,
+          ...(layout.slug === MOVEMENT_LAYOUT_SLUG ? { postingState: 'draft' as const } : {}),
+        },
       });
+    } catch (error) {
+      if (input.externalId && isUniqueConstraintError(error)) {
+        throw externalIdTakenConflict(input.externalId, input.externalSource ?? null);
+      }
+      throw error;
+    }
 
-      return created;
+    await this.persistFieldValues(tx, layout, created.id, companyId, validated, actor.id, meta);
+    await this.linkFileFieldUploadsToAsset(tx, companyId, created.id, layout, validated);
+    await this.searchIndex.upsertAsset(tx, created.id, companyId);
+    await recordAssetVersion(tx, {
+      companyId,
+      assetId: created.id,
+      previous: null,
+      changedBy: actor.id,
     });
+    if (layout.slug === MOVEMENT_LAYOUT_SLUG) {
+      await stampMovementExpectedVersion(tx, companyId, created.id);
+    }
 
-    await this.audit.log({
+    const audit = await this.audit.logWithClient(tx, {
       actorId: actor.id,
       action: 'asset.create',
       entityType: 'Asset',
-      entityId: asset.id,
+      entityId: created.id,
       companyId,
       ip: meta.ip,
       userAgent: meta.userAgent,
       before: null,
       after: {
-        name: asset.name,
+        name: created.name,
         assetLayoutId: layout.id,
-        // Accepted plaintext copy (WS-004) — full field values incl. hidden
-        // fields. Secondary store; see docs/security/data-retention.md.
         fieldValues: validated,
       },
     });
-    return this.get(actor, companyId, asset.id);
+    return { asset: created, audit };
   }
 
   async update(
@@ -1290,6 +1314,12 @@ export class AssetsService {
     if (!existing) throw new NotFoundException();
     if (existing.archivedAt)
       throw new BadRequestException('Cannot edit an archived asset — restore it first.');
+    const blocked = movementMutationBlock(existing.postingState);
+    if (blocked) throw new ForbiddenException(blocked);
+    const systemSlug = systemFieldSlug(input.fieldValues);
+    if (systemSlug) {
+      throw new BadRequestException(`"${systemSlug}" is a system field and cannot be set by the client.`);
+    }
 
     const layout = existing.assetLayout;
     for (const [slug, fieldId] of Object.entries(options?.fieldIds ?? {})) {
@@ -1406,6 +1436,9 @@ export class AssetsService {
             ? { fromVersion: options.restore.fromVersion, fields: options.restore.fields }
             : { fromVersion: options.restore.fromVersion },
         });
+      }
+      if (layout.slug === MOVEMENT_LAYOUT_SLUG && existing.postingState === 'draft') {
+        await stampMovementExpectedVersion(tx, companyId, id);
       }
     });
 
@@ -1729,6 +1762,8 @@ export class AssetsService {
         },
       });
       if (!existing) throw new NotFoundException();
+      const blocked = movementMutationBlock(existing.postingState);
+      if (blocked) throw new ForbiddenException(blocked);
       if (existing.archivedAt) {
         throw new BadRequestException(
           'Cannot restore a version on an archived asset — restore the asset first.',
@@ -2592,6 +2627,8 @@ export class AssetsService {
   ): Promise<SerializedAsset> {
     const existing = await this.prisma.asset.findFirst({ where: { id, companyId } });
     if (!existing) throw new NotFoundException();
+    const blocked = movementMutationBlock(existing.postingState);
+    if (blocked) throw new ForbiddenException(blocked);
     if (existing.archivedAt) throw new BadRequestException('Already archived');
 
     const archivedAt = new Date();
@@ -2637,6 +2674,8 @@ export class AssetsService {
   ): Promise<SerializedAsset> {
     const existing = await this.prisma.asset.findFirst({ where: { id, companyId } });
     if (!existing) throw new NotFoundException();
+    const blocked = movementMutationBlock(existing.postingState);
+    if (blocked) throw new ForbiddenException(blocked);
     if (!existing.archivedAt) throw new BadRequestException('Not archived');
 
     await this.prisma.$transaction(async (tx) => {
