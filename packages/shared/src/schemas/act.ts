@@ -15,7 +15,7 @@ export const ACT_KIND_LABELS: Record<ActKind, string> = {
   v7: 'Write-off',
 };
 
-/** Equipment layouts a line may reference. One picker is bound to one of these. */
+/** Equipment layouts a line may reference. The act picker searches all of these. */
 export const ACT_EQUIPMENT_SLUGS = [
   'computer',
   'office',
@@ -24,6 +24,43 @@ export const ACT_EQUIPMENT_SLUGS = [
   'network',
   'nas',
 ] as const;
+
+/** Fields the act picker matches, in the order a hit is explained. */
+export const ACT_EQUIPMENT_FIELD_SLUGS = ['inventory_no', 'model', 'serial'] as const;
+export type ActEquipmentFieldSlug = (typeof ACT_EQUIPMENT_FIELD_SLUGS)[number];
+
+export const actEquipmentQuerySchema = z
+  .object({
+    q: z.string().trim().max(200).optional(),
+    type: z.enum(ACT_EQUIPMENT_SLUGS).optional(),
+    limit: z.number().int().min(1).max(200).default(50),
+    cursor: z.guid().optional(),
+  })
+  .strict();
+
+export const actEquipmentHitSchema = z
+  .object({
+    id: z.guid(),
+    name: z.string(),
+    layoutSlug: z.enum(ACT_EQUIPMENT_SLUGS),
+    layoutName: z.string(),
+    inventoryNo: z.string().nullable(),
+    model: z.string().nullable(),
+    serial: z.string().nullable(),
+    matchedOn: z.enum(['name', ...ACT_EQUIPMENT_FIELD_SLUGS]).nullable(),
+  })
+  .strict();
+
+export const actEquipmentPageSchema = z
+  .object({
+    items: z.array(actEquipmentHitSchema),
+    nextCursor: z.guid().nullable(),
+  })
+  .strict();
+
+export type ActEquipmentQuery = z.infer<typeof actEquipmentQuerySchema>;
+export type ActEquipmentHit = z.infer<typeof actEquipmentHitSchema>;
+export type ActEquipmentPage = z.infer<typeof actEquipmentPageSchema>;
 
 export const ACT_PARTY_SLUG = {
   organization: 'entity',

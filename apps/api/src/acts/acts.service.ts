@@ -7,8 +7,12 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
+  ACT_EQUIPMENT_FIELD_SLUGS,
   ACT_EQUIPMENT_SLUGS,
   ACT_PARTY_SLUG,
+  type ActEquipmentHit,
+  type ActEquipmentPage,
+  type ActEquipmentQuery,
   type ActSummary,
   type ActView,
   type CreateActInput,
@@ -21,6 +25,7 @@ import { PermissionService } from '../rbac/permission.service.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 import type { RequestMeta } from '../common/request-meta.js';
 import { isUniqueConstraintError } from '../prisma/prisma-errors.js';
+import { escapeLikePattern } from '../common/like-pattern.js';
 
 const EQUIPMENT = new Set<string>(ACT_EQUIPMENT_SLUGS);
 
@@ -227,6 +232,105 @@ export class ActsService {
     } catch (error) {
       this.rethrowUnique(error);
     }
+  }
+
+  /**
+   * Active equipment of the six act types in this company. One search matches
+   * the name, inventory number, model, or serial. Pages stay on the server:
+   * the caller does not drop rows after the first 50.
+   */
+  async searchEquipment(
+    actor: AuthedUser,
+    companyId: string,
+    query: ActEquipmentQuery,
+  ): Promise<ActEquipmentPage> {
+    await this.assertWrite(actor, companyId);
+    const slugs = query.type ? [query.type] : [...ACT_EQUIPMENT_SLUGS];
+    const term = query.q ? query.q : undefined;
+    const pattern = term ? `%${escapeLikePattern(term)}%` : null;
+    let cursorName: string | null = null;
+    if (query.cursor) {
+      const cursor = await this.prisma.asset.findFirst({
+        where: { id: query.cursor, companyId },
+        select: { id: true, name: true },
+      });
+      if (!cursor) {
+        throw new BadRequestException('That page cursor is not in this company.');
+      }
+      cursorName = cursor.name;
+    }
+
+    const textMatch = pattern
+      ? Prisma.sql`
+          AND (
+            a.name ILIKE ${pattern} ESCAPE '\\'
+            OR EXISTS (
+              SELECT 1
+              FROM asset_field_values v
+              INNER JOIN asset_fields f ON f.id = v.asset_field_id
+              WHERE v.asset_id = a.id
+                AND v.company_id = a.company_id
+                AND f.archived_at IS NULL
+                AND f.slug IN (${Prisma.join([...ACT_EQUIPMENT_FIELD_SLUGS])})
+                AND COALESCE(v.value #>> '{}', '') ILIKE ${pattern} ESCAPE '\\'
+            )
+          )`
+      : Prisma.empty;
+    const afterCursor = cursorName
+      ? Prisma.sql`AND (a.name, a.id) > (${cursorName}, CAST(${query.cursor!} AS uuid))`
+      : Prisma.empty;
+    const matched = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      SELECT a.id
+      FROM assets a
+      INNER JOIN asset_layouts l ON l.id = a.asset_layout_id
+      WHERE a.company_id = CAST(${companyId} AS uuid)
+        AND a.archived_at IS NULL
+        AND l.archived_at IS NULL
+        AND l.slug IN (${Prisma.join(slugs)})
+        ${textMatch}
+        ${afterCursor}
+      ORDER BY a.name ASC, a.id ASC
+      LIMIT ${query.limit + 1}
+    `);
+
+    const hasMore = matched.length > query.limit;
+    const pageIds = (hasMore ? matched.slice(0, query.limit) : matched).map((row) => row.id);
+    if (pageIds.length === 0) return { items: [], nextCursor: null };
+
+    const rows = await this.prisma.asset.findMany({
+      where: { companyId, id: { in: pageIds } },
+      select: {
+        id: true,
+        name: true,
+        assetLayout: { select: { slug: true, name: true } },
+        fieldValues: {
+          where: {
+            assetField: { slug: { in: [...ACT_EQUIPMENT_FIELD_SLUGS] }, archivedAt: null },
+          },
+          select: { value: true, assetField: { select: { slug: true } } },
+        },
+      },
+    });
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const items = pageIds.flatMap((id) => {
+      const row = byId.get(id);
+      if (!row || !isEquipmentSlug(row.assetLayout.slug)) return [];
+      const fields = fieldsOf(row.fieldValues);
+      return [{
+        id: row.id,
+        name: row.name,
+        layoutSlug: row.assetLayout.slug,
+        layoutName: row.assetLayout.name,
+        inventoryNo: fields.inventory_no,
+        model: fields.model,
+        serial: fields.serial,
+        matchedOn: matchField(term, row.name, fields),
+      } satisfies ActEquipmentHit];
+    });
+    return {
+      items,
+      nextCursor: hasMore ? pageIds[pageIds.length - 1]! : null,
+    };
   }
 
   private async assertWrite(actor: AuthedUser, companyId: string): Promise<void> {
@@ -494,4 +598,42 @@ function uniqueIds(ids: Array<string | null | undefined>): string[] {
 
 function pick<T extends object, K extends keyof T>(obj: T, key: K): T[K] | undefined {
   return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
+}
+
+function isEquipmentSlug(slug: string): slug is ActEquipmentHit['layoutSlug'] {
+  return (ACT_EQUIPMENT_SLUGS as readonly string[]).includes(slug);
+}
+
+function fieldText(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() !== '' ? value : null;
+}
+
+function fieldsOf(
+  values: Array<{ value: unknown; assetField: { slug: string } }>,
+): Record<(typeof ACT_EQUIPMENT_FIELD_SLUGS)[number], string | null> {
+  const out = { inventory_no: null, model: null, serial: null } as Record<
+    (typeof ACT_EQUIPMENT_FIELD_SLUGS)[number],
+    string | null
+  >;
+  for (const entry of values) {
+    if (entry.assetField.slug === 'inventory_no' || entry.assetField.slug === 'model' || entry.assetField.slug === 'serial') {
+      out[entry.assetField.slug] = fieldText(entry.value);
+    }
+  }
+  return out;
+}
+
+function matchField(
+  q: string | undefined,
+  name: string,
+  fields: Record<(typeof ACT_EQUIPMENT_FIELD_SLUGS)[number], string | null>,
+): ActEquipmentHit['matchedOn'] {
+  if (!q) return null;
+  const needle = q.toLowerCase();
+  const has = (value: string | null) => value?.toLowerCase().includes(needle) ?? false;
+  if (has(fields.inventory_no)) return 'inventory_no';
+  if (has(fields.model)) return 'model';
+  if (has(fields.serial)) return 'serial';
+  if (has(name)) return 'name';
+  return null;
 }

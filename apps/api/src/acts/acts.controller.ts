@@ -1,8 +1,10 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Req } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import {
+  actEquipmentQuerySchema,
   createActSchema,
   updateActSchema,
+  type ActEquipmentQuery,
   type CreateActInput,
   type UpdateActInput,
 } from '@weavestream/shared';
@@ -23,6 +25,16 @@ export class ActsController {
     @Param('companyId', new ParseUUIDPipe()) companyId: string,
   ) {
     return { items: await this.acts.list(actor, companyId) };
+  }
+
+  @Get('equipment')
+  @RequirePermission('asset.write', { companyIdFrom: 'params.companyId' })
+  async equipment(
+    @CurrentUser() actor: AuthedUser,
+    @Param('companyId', new ParseUUIDPipe()) companyId: string,
+    @Query() query: Record<string, string | string[] | undefined>,
+  ) {
+    return this.acts.searchEquipment(actor, companyId, equipmentQuery(query));
   }
 
   @Get(':id')
@@ -57,4 +69,26 @@ export class ActsController {
   ) {
     return this.acts.update(actor, companyId, id, dto, meta(req));
   }
+}
+
+function one(query: Record<string, string | string[] | undefined>, key: string): string | undefined {
+  const value = query[key];
+  return typeof value === 'string' ? value : undefined;
+}
+
+function equipmentQuery(query: Record<string, string | string[] | undefined>): ActEquipmentQuery {
+  const raw: { q?: string; type?: string; limit?: number; cursor?: string } = {};
+  const q = one(query, 'q');
+  const type = one(query, 'type');
+  const limit = one(query, 'limit');
+  const cursor = one(query, 'cursor');
+  if (q !== undefined && q !== '') raw.q = q;
+  if (type !== undefined && type !== '') raw.type = type;
+  if (limit !== undefined && limit !== '') raw.limit = Number(limit);
+  if (cursor !== undefined && cursor !== '') raw.cursor = cursor;
+  const parsed = actEquipmentQuerySchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new BadRequestException(parsed.error.issues[0]?.message ?? 'The equipment search is not valid.');
+  }
+  return parsed.data;
 }
