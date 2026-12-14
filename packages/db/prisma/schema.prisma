@@ -251,6 +251,8 @@ model User {
   updatedPasswords        Password[]        @relation("PasswordUpdater")
   createdRelations        Relation[]        @relation("RelationCreator")
   uploads                 Upload[]          @relation("UploadUploader")
+  authoredActs            Act[]             @relation("ActAuthor")
+  postedActs              Act[]             @relation("ActPoster")
 
   @@map("users")
   apiKeys ApiKey[]
@@ -326,6 +328,8 @@ model Company {
   articles         Article[]
   assetFieldValues AssetFieldValue[]
   assets           Asset[]
+  acts             Act[]
+  actItems         ActItem[]
   creator          User?             @relation("CompanyCreator", fields: [createdBy], references: [id], onDelete: SetNull)
   folders          Folder[]
   monitoredDomains MonitoredDomain[]
@@ -770,6 +774,14 @@ model Asset {
   integrationSyncRecords IntegrationSyncRecord[]
   // Append-only edit history (0098). Cascades with the asset on purge.
   versions               AssetVersion[]
+  // Act lines and header parties. Restrict so a referenced asset cannot
+  // be purged while a document still points at it (task 22).
+  actItems               ActItem[]
+  actsAsOrganization     Act[]                   @relation("ActOrganization")
+  actsAsPreviousUser     Act[]                   @relation("ActPreviousUser")
+  actsAsNextUser         Act[]                   @relation("ActNextUser")
+  actsAsOrigin           Act[]                   @relation("ActOrigin")
+  actsAsDestination      Act[]                   @relation("ActDestination")
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
   creator User?   @relation("AssetCreator", fields: [createdBy], references: [id], onDelete: SetNull)
@@ -2490,4 +2502,71 @@ model ChatMessage {
 enum ChatRole {
   USER
   ASSISTANT
+}
+
+// Document status for an Act. `legacy` is not used: acts start at 0103.
+// `cancelled` is reserved for task 27 and is not reachable from the draft API.
+enum ActStatus {
+  draft
+  posted
+  cancelled
+
+  @@map("act_status")
+}
+
+// Company-scoped act (task 22). Posting is task 16 and is not exposed here.
+// Header parties are assets of a fixed layout (entity, employee, location).
+// `version` is the optimistic lock for the whole document.
+model Act {
+  id             String    @id @default(uuid()) @db.Uuid
+  companyId      String    @map("company_id") @db.Uuid
+  number         String
+  eventAt        DateTime  @map("event_at")
+  kind           String
+  organizationId String?   @map("organization_id") @db.Uuid
+  previousUserId String?   @map("previous_user_id") @db.Uuid
+  nextUserId     String?   @map("next_user_id") @db.Uuid
+  originId       String?   @map("origin_id") @db.Uuid
+  destinationId  String?   @map("destination_id") @db.Uuid
+  authorId       String    @map("author_id") @db.Uuid
+  version        Int       @default(1)
+  status         ActStatus @default(draft)
+  postedById     String?   @map("posted_by") @db.Uuid
+  postedAt       DateTime? @map("posted_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  company      Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  organization Asset?  @relation("ActOrganization", fields: [organizationId], references: [id], onDelete: Restrict)
+  previousUser Asset?  @relation("ActPreviousUser", fields: [previousUserId], references: [id], onDelete: Restrict)
+  nextUser     Asset?  @relation("ActNextUser", fields: [nextUserId], references: [id], onDelete: Restrict)
+  origin       Asset?  @relation("ActOrigin", fields: [originId], references: [id], onDelete: Restrict)
+  destination  Asset?  @relation("ActDestination", fields: [destinationId], references: [id], onDelete: Restrict)
+  author       User    @relation("ActAuthor", fields: [authorId], references: [id], onDelete: Restrict)
+  poster       User?   @relation("ActPoster", fields: [postedById], references: [id], onDelete: Restrict)
+  items        ActItem[]
+
+  @@unique([companyId, number], map: "acts_company_number_uniq")
+  @@index([companyId, eventAt], map: "acts_company_event_idx")
+  @@map("acts")
+}
+
+// One equipment row of an act. `expectedVersion` is the asset version
+// captured when the line was added and is not refreshed on later saves.
+model ActItem {
+  id              String @id @default(uuid()) @db.Uuid
+  companyId       String @map("company_id") @db.Uuid
+  actId           String @map("act_id") @db.Uuid
+  position        Int
+  assetId         String @map("asset_id") @db.Uuid
+  expectedVersion Int    @map("expected_version")
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  act     Act     @relation(fields: [actId], references: [id], onDelete: Cascade)
+  asset   Asset   @relation(fields: [assetId], references: [id], onDelete: Restrict)
+
+  @@unique([actId, assetId], map: "act_items_act_asset_uniq")
+  @@unique([actId, position], map: "act_items_act_position_uniq")
+  @@index([companyId, assetId], map: "act_items_company_asset_idx")
+  @@map("act_items")
 }
