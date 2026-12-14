@@ -792,6 +792,8 @@ model Asset {
   // Act lines and header parties. Restrict so a referenced asset cannot
   // be purged while a document still points at it (task 22).
   actItems               ActItem[]
+  // Act lines for which this movement is the posted basis (task 11).
+  actItemsAsMovement     ActItem[]               @relation("ActItemMovement")
   actsAsOrganization     Act[]                   @relation("ActOrganization")
   actsAsPreviousUser     Act[]                   @relation("ActPreviousUser")
   actsAsNextUser         Act[]                   @relation("ActNextUser")
@@ -2576,10 +2578,14 @@ model ActItem {
   position        Int
   assetId         String @map("asset_id") @db.Uuid
   expectedVersion Int    @map("expected_version")
+  // Set only when a movement is posted against this line. One line, one movement.
+  // Null on drafts and on historical movements that have only text act/basis.
+  movementId      String? @unique(map: "act_items_movement_id_uniq") @map("movement_id") @db.Uuid
 
-  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  act     Act     @relation(fields: [actId], references: [id], onDelete: Cascade)
-  asset   Asset   @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  company  Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  act      Act     @relation(fields: [actId], references: [id], onDelete: Cascade)
+  asset    Asset   @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  movement Asset?  @relation("ActItemMovement", fields: [movementId], references: [id], onDelete: Restrict)
 
   @@unique([actId, assetId], map: "act_items_act_asset_uniq")
   @@unique([actId, position], map: "act_items_act_position_uniq")
