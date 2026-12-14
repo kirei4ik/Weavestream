@@ -13,6 +13,13 @@ import {
 import { apiFetch } from '../../../../../lib/api';
 import { Btn, Field, Input, Select } from '../../../../../components/ui';
 import { moveActLine, type ActLineDraft } from './act-lines';
+import {
+  appendEquipmentPage,
+  equipmentMatchLabel,
+  equipmentPickRefusal,
+  equipmentSearchPath,
+  type ActEquipmentHit,
+} from './act-equipment';
 
 type LayoutOption = { id: string; slug: string; name: string };
 type RefValue = { id: string; name: string } | null;
@@ -49,9 +56,6 @@ export function ActEditor({
       })) ?? [],
   );
   const [version, setVersion] = useState(act?.version ?? 1);
-  const [lineLayoutId, setLineLayoutId] = useState(
-    () => layouts.find((layout) => EQUIPMENT.has(layout.slug))?.id ?? '',
-  );
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const bySlug = useMemo(() => new Map(layouts.map((layout) => [layout.slug, layout])), [layouts]);
@@ -160,24 +164,12 @@ export function ActEditor({
           </div>
         ))}
         {!locked && (
-          <div style={{ display: 'flex', gap: 8, alignItems: 'end', marginTop: 8 }}>
-            <Field label="Equipment type" htmlFor="act-line-type" style={{ minWidth: 180 }}>
-              <Select id="act-line-type" value={lineLayoutId} onChange={(e) => setLineLayoutId(e.target.value)}>
-                {equipmentLayouts.map((layout) => (
-                  <option key={layout.id} value={layout.id}>{layout.name}</option>
-                ))}
-              </Select>
-            </Field>
-            <AssetSearch
-              companyId={companyId}
-              layoutId={lineLayoutId}
-              exclude={new Set(lines.map((line) => line.assetId))}
-              onPick={(row) => {
-                const slug = equipmentLayouts.find((layout) => layout.id === lineLayoutId)?.slug ?? '';
-                addLine(row, slug);
-              }}
-            />
-          </div>
+          <EquipmentPicker
+            companyId={companyId}
+            layouts={equipmentLayouts}
+            lines={lines}
+            onPick={(row) => addLine(row, row.layoutSlug)}
+          />
         )}
       </div>
       {error && <div role="alert" style={{ color: 'var(--danger)', fontSize: 13 }}>{error}</div>}
@@ -187,6 +179,99 @@ export function ActEditor({
             {pending ? 'Saving…' : 'Save draft'}
           </Btn>
         </div>
+      )}
+    </div>
+  );
+}
+
+function EquipmentPicker({
+  companyId,
+  layouts,
+  lines,
+  onPick,
+}: {
+  companyId: string;
+  layouts: LayoutOption[];
+  lines: ActLineDraft[];
+  onPick: (row: ActEquipmentHit) => void;
+}) {
+  const [q, setQ] = useState('');
+  const [type, setType] = useState('');
+  const [rows, setRows] = useState<ActEquipmentHit[]>([]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [active, setActive] = useState({ q: '', type: '' });
+  const [loading, setLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+
+  async function load(nextCursor: string | null) {
+    const query = nextCursor ? active : { q, type };
+    setLoading(true);
+    setSearchError(null);
+    const res = await apiFetch<{ items: ActEquipmentHit[]; nextCursor: string | null }>(
+      equipmentSearchPath(companyId, {
+        q: query.q,
+        type: query.type || undefined,
+        limit: 50,
+        cursor: nextCursor,
+      }),
+    );
+    setLoading(false);
+    if (!res.ok || !res.data) {
+      setSearchError(problemMessage(res.problem) ?? `Search failed (${res.status}).`);
+      return;
+    }
+    if (!nextCursor) setActive(query);
+    setRows((current) => (nextCursor ? appendEquipmentPage(current, res.data!.items) : res.data!.items));
+    setCursor(res.data.nextCursor);
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'end' }}>
+        <Field label="Equipment type" htmlFor="act-line-type" style={{ minWidth: 180 }}>
+          <Select id="act-line-type" value={type} onChange={(e) => setType(e.target.value)}>
+            <option value="">All six types</option>
+            {layouts.map((layout) => (
+              <option key={layout.id} value={layout.slug}>{layout.name}</option>
+            ))}
+          </Select>
+        </Field>
+        <Input
+          value={q}
+          placeholder="Number, model, or serial"
+          aria-label="Search equipment"
+          onChange={(e) => setQ(e.target.value)}
+        />
+        <Btn kind="outline" size="sm" disabled={loading} onClick={() => void load(null)}>Find</Btn>
+      </div>
+      {searchError && <div role="alert" style={{ color: 'var(--danger)', fontSize: 13 }}>{searchError}</div>}
+      {rows.map((row) => {
+        const refusal = equipmentPickRefusal(lines, row.id);
+        const match = equipmentMatchLabel(row.matchedOn);
+        return (
+          <div key={row.id} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <span style={{ flex: 1 }}>
+              {row.name}
+              <span style={{ color: 'var(--muted)', fontSize: 12 }}>
+                {' '}· {row.layoutName}
+                {row.inventoryNo ? ` · ${row.inventoryNo}` : ''}
+                {row.model ? ` · ${row.model}` : ''}
+                {row.serial ? ` · ${row.serial}` : ''}
+                {match ? ` · ${match}` : ''}
+              </span>
+            </span>
+            {refusal ? (
+              <span style={{ color: 'var(--muted)', fontSize: 12 }}>{refusal}</span>
+            ) : (
+              <Btn kind="ghost" size="sm" onClick={() => onPick(row)}>Add</Btn>
+            )}
+          </div>
+        );
+      })}
+      {cursor && (
+        <Btn kind="outline" size="sm" disabled={loading} onClick={() => void load(cursor)}>
+          {loading ? 'Loading…' : 'More'}
+        </Btn>
       )}
     </div>
   );
