@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { PermissionService } from '../rbac/permission.service.js';
 import { ActsService } from '../acts/acts.service.js';
@@ -819,6 +819,129 @@ describeIfDb('movement posting (Postgres)', () => {
     );
     expect(repeat.message).toContain('already posted');
     expect(await raw(movement.id, 'act')).toBe('LEGACY-42');
+  });
+
+  it('shows the latest posted movement and hides it from a reader', async () => {
+    const device = await makeDevice('office');
+    const empty = await assets.get(admin, companyId, device.id);
+    expect(empty.lastPostedMovement).toBeNull();
+
+    const legacy = await makeMovement({
+      deviceSlug: 'office',
+      deviceId: device.id,
+      kind: 'v2',
+      at: '2026-12-02T10:00:00.000Z',
+      next: employeeId,
+      origin: stockId,
+      name: 'Legacy office move 1x4',
+    });
+    await prisma.asset.updateMany({
+      where: { id: legacy.id, companyId },
+      data: { postingState: 'legacy' },
+    });
+    const draft = await makeMovement({
+      deviceSlug: 'office',
+      deviceId: device.id,
+      kind: 'v2',
+      at: '2026-11-02T10:00:00.000Z',
+      next: employeeId,
+      origin: stockId,
+      name: 'Draft office move 1x4',
+    });
+    expect((await assets.get(admin, companyId, device.id)).lastPostedMovement).toBeNull();
+
+    const earlier = await makeMovement({
+      deviceSlug: 'office',
+      deviceId: device.id,
+      kind: 'v2',
+      at: '2026-06-01T21:30:00.000Z',
+      next: employeeId,
+      origin: stockId,
+      destination: deskId,
+      name: 'Earlier office move 1x4',
+    });
+    await posting.post(admin, companyId, earlier.id, META);
+    expect((await assets.get(admin, companyId, device.id)).lastPostedMovement).toEqual({
+      id: earlier.id,
+      name: 'Earlier office move 1x4',
+      eventAt: '2026-06-01T21:30:00.000Z',
+    });
+
+    const later = await makeMovement({
+      deviceSlug: 'office',
+      deviceId: device.id,
+      kind: 'v4',
+      at: '2026-08-02T10:00:00.000Z',
+      previous: employeeId,
+      next: otherEmployeeId,
+      origin: deskId,
+      destination: otherPlaceId,
+      name: 'Later office move 1x4',
+    });
+    await posting.post(admin, companyId, later.id, META);
+    const seen = await assets.get(admin, companyId, device.id);
+    expect(seen.lastPostedMovement).toEqual({
+      id: later.id,
+      name: 'Later office move 1x4',
+      eventAt: '2026-08-02T10:00:00.000Z',
+    });
+    expect(seen.lastPostedMovement?.id).not.toBe(draft.id);
+    expect(seen.lastPostedMovement?.id).not.toBe(legacy.id);
+
+    const hidden = await assets.get(reader, companyId, device.id);
+    expect(hidden.lastPostedMovement).toBeNull();
+    const hiddenJson = JSON.stringify(hidden);
+    expect(hiddenJson).not.toContain(later.id);
+    expect(hiddenJson).not.toContain(earlier.id);
+    expect(hiddenJson).not.toContain('Later office move 1x4');
+    expect(hiddenJson).not.toContain('Earlier office move 1x4');
+    expect(hiddenJson).not.toContain('Draft office move 1x4');
+    expect(hiddenJson).not.toContain('Legacy office move 1x4');
+
+    await prisma.relation.create({
+      data: {
+        companyId,
+        sourceType: 'Asset',
+        sourceId: device.id,
+        targetType: 'Asset',
+        targetId: later.id,
+        relationType: 'manual',
+      },
+    });
+    const fromDevice = await relations.listRelated({
+      actor: reader,
+      companyId,
+      entityType: 'asset',
+      entityId: device.id,
+    });
+    expect(fromDevice.items.map((item) => item.id)).not.toContain(later.id);
+    expect(fromDevice.items.map((item) => item.id)).not.toContain(earlier.id);
+    expect(fromDevice.items.map((item) => item.title).join('\n')).not.toContain('office move 1x4');
+    expect(fromDevice.totalCount).toBe(fromDevice.items.length);
+    await expect(
+      relations.listRelated({
+        actor: reader,
+        companyId,
+        entityType: 'asset',
+        entityId: later.id,
+      }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    const counts = await assets.countsByLayout(reader, companyId);
+    expect(counts[layouts.get('movement')!]).toBeUndefined();
+    await expectStatus(assets.get(reader, companyId, later.id), 404);
+
+    const refused = await expectStatus(
+      assets.update(
+        admin,
+        companyId,
+        device.id,
+        { fieldValues: { last_movement: later.id, last_movement_at: '2026-08-02T10:00:00.000Z' } },
+        META,
+      ),
+      400,
+    );
+    expect(refused.message).toContain('last_movement');
+    expect((await assets.get(admin, companyId, device.id)).lastPostedMovement?.id).toBe(later.id);
   });
 
   it('does not post a legacy row', async () => {

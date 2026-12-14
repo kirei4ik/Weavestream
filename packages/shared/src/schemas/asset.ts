@@ -241,6 +241,20 @@ export const assetSummarySchema = z.object({
     .strict()
     .nullable()
     .optional(),
+  /**
+   * Equipment detail only. Latest posted movement. Null when the caller
+   * may read movements and there is none, and when the caller may not.
+   * Omitted on list rows and on every non-equipment asset.
+   */
+  lastPostedMovement: z
+    .object({
+      id: z.guid(),
+      name: z.string(),
+      eventAt: z.string(),
+    })
+    .strict()
+    .nullable()
+    .optional(),
 });
 
 export const assetPageSchema = z.object({
