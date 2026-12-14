@@ -39,6 +39,7 @@ export async function lookupEquipmentCode(
   rawCode: string,
   { baseUrl, token, timeoutMs = 2000, fetchImpl = fetch }: EquipmentRegistryOptions,
 ): Promise<EquipmentLookup> {
+  const timeout = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 2000;
   const code = normalizeEquipmentCode(rawCode);
   if (!code) return { kind: 'invalid' };
   if (!baseUrl || !token) return { kind: 'unavailable' };
@@ -49,7 +50,7 @@ export async function lookupEquipmentCode(
       method: 'GET',
       headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
       cache: 'no-store',
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(timeout),
     });
   } catch {
     return { kind: 'unavailable' };

@@ -45,4 +45,10 @@ export const COOKIE_SIGNING_KEY = process.env.COOKIE_SIGNING_KEY ?? '';
  */
 export const EQUIPMENT_REGISTRY_URL = process.env.EQUIPMENT_REGISTRY_URL ?? '';
 export const EQUIPMENT_REGISTRY_TOKEN = process.env.EQUIPMENT_REGISTRY_TOKEN ?? '';
-export const EQUIPMENT_REGISTRY_TIMEOUT_MS = Number(process.env.EQUIPMENT_REGISTRY_TIMEOUT_MS ?? 2000);
+export const EQUIPMENT_REGISTRY_TIMEOUT_MS = timeoutFromEnv(process.env.EQUIPMENT_REGISTRY_TIMEOUT_MS);
+
+/** A bad value must not turn a scan into a 500: fall back to the default. */
+function timeoutFromEnv(raw: string | undefined): number {
+  const parsed = Number(raw ?? 2000);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 2000;
+}
