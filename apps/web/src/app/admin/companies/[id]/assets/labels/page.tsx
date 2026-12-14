@@ -1,0 +1,150 @@
+import type { Metadata } from 'next';
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import React from 'react';
+import { requireMe } from '../../../../../../lib/server-api/auth';
+import { getAsset } from '../../../../../../lib/server-api/assets';
+import {
+  EQUIPMENT_ID_BASE_URL,
+  EQUIPMENT_REGISTRY_TIMEOUT_MS,
+  EQUIPMENT_REGISTRY_TOKEN,
+  EQUIPMENT_REGISTRY_URL,
+} from '../../../../../../lib/api-config';
+import { lookupAssetCodes, normalizeEquipmentCode } from '../../../../../../lib/equipment-registry-client';
+import { qrSvgPath } from '../../../../../../lib/qr-svg';
+import { EquipmentLabel, LABEL_PRINT_CSS } from '../../../../../../components/assets/equipment-label';
+import { LabelPrintButton } from '../[assetId]/label/print-button';
+
+export const dynamic = 'force-dynamic';
+
+export const metadata: Metadata = {
+  title: 'Пакетная печать наклеек',
+  robots: { index: false, follow: false },
+};
+
+const EQUIPMENT_LAYOUT_SLUGS = new Set(['computer', 'office', 'peripheral', 'server', 'network', 'nas']);
+const MAX_LABELS = 200;
+
+type PageProps = {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ ids?: string; auto?: string }>;
+};
+
+/**
+ * Bulk sticker print for the All-assets selection (task 02).
+ *
+ * The ids come from the selection in the order the operator picked them. Every
+ * id is re-read on the server with this session's cookie, so a selected row
+ * the operator can no longer read is skipped instead of printed; a skipped id
+ * never contributes a name, a code or a card link to the page. `?auto=1` opens
+ * the browser dialog, which still leaves the button usable if it is dismissed.
+ */
+export default async function BulkLabelsPage({ params, searchParams }: PageProps) {
+  const { id: companyId } = await params;
+  const { ids: idsParam, auto } = await searchParams;
+
+  await requireMe();
+  if (!idsParam) notFound();
+
+  const ids = Array.from(
+    new Set(
+      idsParam
+        .split(',')
+        .map((value) => value.trim())
+        .filter((value) => /^[0-9a-fA-F-]{36}$/.test(value)),
+    ),
+  ).slice(0, MAX_LABELS);
+  if (ids.length === 0) notFound();
+
+  const printable: { id: string; code: string; layoutName: string; modelLine: string; qrValue: string }[] = [];
+  const skipped = { unreadable: 0, archived: 0, notEquipment: 0, noCode: 0, mismatch: 0, registryDown: 0 };
+
+  for (const id of ids) {
+    const asset = await getAsset(companyId, id);
+    // An id the operator may not read is indistinguishable from one that does
+    // not exist: it is counted, never named.
+    if (!asset) {
+      skipped.unreadable += 1;
+      continue;
+    }
+    if (asset.archivedAt) {
+      skipped.archived += 1;
+      continue;
+    }
+    if (!EQUIPMENT_LAYOUT_SLUGS.has(asset.layoutSlug)) {
+      skipped.notEquipment += 1;
+      continue;
+    }
+    const codes = await lookupAssetCodes(companyId, id, {
+      baseUrl: EQUIPMENT_REGISTRY_URL,
+      token: EQUIPMENT_REGISTRY_TOKEN,
+      timeoutMs: EQUIPMENT_REGISTRY_TIMEOUT_MS,
+    });
+    if (codes.kind === 'unavailable') {
+      skipped.registryDown += 1;
+      continue;
+    }
+    if (!codes.primary) {
+      skipped.noCode += 1;
+      continue;
+    }
+    const cardNumber = typeof asset.fieldValues['inventory_no'] === 'string' ? asset.fieldValues['inventory_no'] : null;
+    if (cardNumber && normalizeEquipmentCode(cardNumber) !== codes.primary) {
+      skipped.mismatch += 1;
+      continue;
+    }
+    const qrValue = `${EQUIPMENT_ID_BASE_URL.replace(/\/+$/, '')}/${encodeURIComponent(codes.primary)}`;
+    const brand = typeof asset.fieldValues['brand'] === 'string' ? asset.fieldValues['brand'].trim() : '';
+    const model = typeof asset.fieldValues['model'] === 'string' ? asset.fieldValues['model'].trim() : '';
+    printable.push({
+      id,
+      code: codes.primary,
+      layoutName: asset.layoutName,
+      modelLine: [brand, model].filter(Boolean).join(' '),
+      qrValue,
+    });
+  }
+
+  const skippedNotes = [
+    skipped.archived ? `${skipped.archived} в архиве` : null,
+    skipped.notEquipment ? `${skipped.notEquipment} не оборудование` : null,
+    skipped.noCode ? `${skipped.noCode} без подтверждённого номера` : null,
+    skipped.mismatch ? `${skipped.mismatch} с несовпадающим номером` : null,
+    skipped.unreadable ? `${skipped.unreadable} недоступно` : null,
+    skipped.registryDown ? `${skipped.registryDown} без ответа реестра` : null,
+  ].filter(Boolean);
+
+  return (
+    <main className="label-page">
+      <style>{LABEL_PRINT_CSS}</style>
+      <div className="label-toolbar no-print">
+        <LabelPrintButton auto={auto === '1'} disabled={printable.length === 0} />
+        <Link href={`/admin/companies/${companyId}/assets`}>К списку</Link>
+        <span className="label-hint">
+          Наклеек к печати: {printable.length} из {ids.length} выбранных. Одна наклейка на страницу.
+        </span>
+      </div>
+      {skippedNotes.length > 0 && (
+        <div className="label-skipped no-print" role="status">
+          Пропущено: {skippedNotes.join(', ')}. Названия недоступных устройств не показываются.
+        </div>
+      )}
+      {printable.length === 0 ? (
+        <p className="no-print">
+          Печатать нечего: ни у одного выбранного устройства нет подтверждённого постоянного номера.
+        </p>
+      ) : (
+        printable.map((label) => (
+          <EquipmentLabel
+            key={label.id}
+            code={label.code}
+            layoutName={label.layoutName}
+            modelLine={label.modelLine}
+            qr={qrSvgPath(label.qrValue)}
+            qrValue={label.qrValue}
+          />
+        ))
+      )}
+    </main>
+  );
+}

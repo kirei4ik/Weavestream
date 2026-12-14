@@ -565,6 +565,10 @@ export function AssetsTable({
             setPurgeOpen(true);
           }}
           onClear={clearSelection}
+          onPrintLabels={() => {
+            const query = Array.from(selectedIds).join(',');
+            window.open(`/admin/companies/${companyId}/assets/labels?ids=${encodeURIComponent(query)}&auto=1`, '_blank', 'noopener');
+          }}
         />
       )}
       {copyOpen && (
@@ -772,6 +776,7 @@ function BulkActionBar({
   onCopy,
   onPurge,
   onClear,
+  onPrintLabels,
 }: {
   totalSelected: number;
   activeSelected: number;
@@ -785,6 +790,7 @@ function BulkActionBar({
   onCopy: () => void;
   onPurge: () => void;
   onClear: () => void;
+  onPrintLabels: () => void;
 }) {
   // Mixed-state rules: Archive only does work on non-archived rows;
   // Restore only does work on archived rows; Permanently Delete only does
@@ -834,6 +840,17 @@ function BulkActionBar({
         </span>
       )}
       <span style={{ flex: 1 }} />
+      <Btn
+        kind="outline"
+        size="sm"
+        icon={Icon.tag}
+        // Read-only action: the print page re-checks access per asset, so a
+        // selection that includes rows the operator cannot read is safe.
+        disabled={totalSelected === 0 || pending}
+        onClick={onPrintLabels}
+      >
+        Печать этикеток
+      </Btn>
       <Btn
         kind="outline"
         size="sm"

@@ -10,16 +10,17 @@ import React, { useEffect } from 'react';
  * "Print QR label" action; the dialog is the browser's, so a blocked or
  * dismissed dialog still leaves a working button on screen.
  */
-export function LabelPrintButton({ auto = false }: { auto?: boolean }) {
+export function LabelPrintButton({ auto = false, disabled = false }: { auto?: boolean; disabled?: boolean }) {
   useEffect(() => {
-    if (!auto) return;
+    if (!auto || disabled) return;
     const id = window.setTimeout(() => window.print(), 300);
     return () => window.clearTimeout(id);
-  }, [auto]);
+  }, [auto, disabled]);
 
   return (
     <button
       type="button"
+      disabled={disabled}
       onClick={() => window.print()}
       style={{
         font: 'inherit',

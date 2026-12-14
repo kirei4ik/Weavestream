@@ -2,16 +2,17 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import React from 'react';
-import { requireMe } from '../../../../../../lib/server-api/auth';
-import { getAsset } from '../../../../../../lib/server-api/assets';
+import { requireMe } from '../../../../../../../lib/server-api/auth';
+import { getAsset } from '../../../../../../../lib/server-api/assets';
 import {
   EQUIPMENT_ID_BASE_URL,
   EQUIPMENT_REGISTRY_TIMEOUT_MS,
   EQUIPMENT_REGISTRY_TOKEN,
   EQUIPMENT_REGISTRY_URL,
-} from '../../../../../../lib/api-config';
-import { lookupAssetCodes, normalizeEquipmentCode } from '../../../../../../lib/equipment-registry-client';
-import { qrSvgPath } from '../../../../../../lib/qr-svg';
+} from '../../../../../../../lib/api-config';
+import { lookupAssetCodes, normalizeEquipmentCode } from '../../../../../../../lib/equipment-registry-client';
+import { qrSvgPath } from '../../../../../../../lib/qr-svg';
+import { EquipmentLabel, LABEL_PRINT_CSS } from '../../../../../../../components/assets/equipment-label';
 import { LabelPrintButton } from './print-button';
 
 export const dynamic = 'force-dynamic';
@@ -127,47 +128,19 @@ export default async function EquipmentLabelPage({ params, searchParams }: PageP
 
   return (
     <main className="label-page">
-      <style>{`
-        .label-page { padding: 24px; font-family: system-ui, sans-serif; }
-        .label-toolbar { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; }
-        .label-toolbar a { font-size: 13px; }
-        .label-hint { font-size: 12px; color: #666; }
-        .label-sheet {
-          width: 60mm; min-height: 40mm; padding: 3mm; box-sizing: border-box;
-          border: 1px solid #111; display: flex; gap: 3mm; align-items: center;
-          background: #fff;
-        }
-        .label-text { flex: 1 1 auto; min-width: 0; }
-        .label-code { font-size: 12pt; font-weight: 700; letter-spacing: .02em; word-break: break-all; }
-        .label-type { font-size: 8pt; text-transform: uppercase; letter-spacing: .06em; color: #333; margin-top: 1mm; }
-        .label-model { font-size: 8pt; color: #111; margin-top: 1mm; overflow-wrap: anywhere; hyphens: auto; }
-        .label-qr { flex: 0 0 auto; width: 22mm; height: 22mm; }
-        .label-qr svg { display: block; width: 100%; height: 100%; }
-        @media print {
-          @page { margin: 8mm; }
-          .label-page { padding: 0; }
-          .no-print { display: none !important; }
-          .label-sheet { border: 1px solid #111; break-inside: avoid; }
-        }
-      `}</style>
+      <style>{LABEL_PRINT_CSS}</style>
       <div className="label-toolbar no-print">
         <LabelPrintButton auto={auto === '1'} />
         <Link href={`/admin/companies/${companyId}/assets/${assetId}`}>К карточке</Link>
         <span className="label-hint">Предпросмотр совпадает с печатью. Личные данные на наклейку не выводятся.</span>
       </div>
-      <section className="label-sheet" aria-label={`Наклейка ${printedCode}`}>
-        <div className="label-text">
-          <div className="label-code">{printedCode}</div>
-          <div className="label-type">{asset.layoutName}</div>
-          {modelLine && <div className="label-model">{modelLine}</div>}
-        </div>
-        <div className="label-qr">
-          <svg viewBox={`0 0 ${qr.size} ${qr.size}`} role="img" aria-label={`QR ${qrValue}`} shapeRendering="crispEdges">
-            <rect width={qr.size} height={qr.size} fill="#fff" />
-            <path d={qr.path} fill="#000" />
-          </svg>
-        </div>
-      </section>
+      <EquipmentLabel
+        code={printedCode}
+        layoutName={asset.layoutName}
+        modelLine={modelLine}
+        qr={qr}
+        qrValue={qrValue}
+      />
     </main>
   );
 }
