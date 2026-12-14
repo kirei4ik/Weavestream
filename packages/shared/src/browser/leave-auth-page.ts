@@ -1,4 +1,4 @@
-import { isHaloGoPath, safeNextPath } from '../safe-next-path.js';
+import { isDocumentNavigationPath, safeNextPath } from '../safe-next-path.js';
 
 /**
  * Leaves the login or MFA page. A Halo "Open in Weavestream" link is a route
@@ -12,6 +12,6 @@ export function leaveAuthPage(
   load: (path: string) => void = (path) => window.location.assign(path),
 ): void {
   const safe = safeNextPath(next);
-  if (safe && isHaloGoPath(safe)) load(safe);
+  if (safe && isDocumentNavigationPath(safe)) load(safe);
   else push(safe ?? '/');
 }

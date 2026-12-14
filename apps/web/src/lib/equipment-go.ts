@@ -47,7 +47,11 @@ export async function openEquipmentCode(rawCode: string): Promise<Response> {
   if (!code) return notFoundResponse();
 
   const cookieStore = await cookies();
-  if (!cookieStore.get(SESSION_COOKIE_NAME)) redirect('/login');
+  if (!cookieStore.get(SESSION_COOKIE_NAME)) {
+    // Task 10: carry the exact sticker path through login and MFA. The path is
+    // allow-listed by `safeNextPath`, so only `/go/equipment/{code}` comes back.
+    redirect(`/login?next=${encodeURIComponent(`/go/equipment/${code}`)}`);
+  }
 
   const lookup = await lookupEquipmentCode(code, {
     baseUrl: EQUIPMENT_REGISTRY_URL,
@@ -59,11 +63,12 @@ export async function openEquipmentCode(rawCode: string): Promise<Response> {
   if (lookup.kind !== 'target') return notFoundResponse();
 
   const res = await serverApiFetch<unknown>(`/companies/${lookup.companyId}/assets/${lookup.assetId}`);
-  if (res.status === 401) redirect('/login');
+  if (res.status === 401) redirect(`/login?next=${encodeURIComponent(`/go/equipment/${code}`)}`);
   if (res.status === 403) {
     const problem = problemCode(res.problem);
-    if (problem === MFA_CHALLENGE_REQUIRED_CODE) redirect('/mfa/challenge');
-    if (problem === MFA_ENROLLMENT_REQUIRED_CODE) redirect('/mfa/setup');
+    const nextQuery = `?next=${encodeURIComponent(`/go/equipment/${code}`)}`;
+    if (problem === MFA_CHALLENGE_REQUIRED_CODE) redirect(`/mfa/challenge${nextQuery}`);
+    if (problem === MFA_ENROLLMENT_REQUIRED_CODE) redirect(`/mfa/setup${nextQuery}`);
     // A code the user may not read is indistinguishable from one that does not exist.
     return notFoundResponse();
   }
