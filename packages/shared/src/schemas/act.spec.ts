@@ -1,4 +1,4 @@
-import { createActSchema, updateActSchema } from './act.js';
+import { actEquipmentQuerySchema, createActSchema, updateActSchema } from './act.js';
 
 const header = {
   number: 'A-1',
@@ -71,5 +71,18 @@ describe('act input', () => {
         items: [{ assetId: assetA, position: 1, expectedVersion: 4 }],
       }).success,
     ).toBe(false);
+  });
+});
+
+describe('act equipment query', () => {
+  it('defaults the page size and keeps a type filter', () => {
+    const parsed = actEquipmentQuerySchema.parse({ type: 'peripheral', q: '  SN-1  ' });
+    expect(parsed).toEqual({ type: 'peripheral', q: 'SN-1', limit: 50 });
+  });
+
+  it('rejects a location type and a page above 200', () => {
+    expect(actEquipmentQuerySchema.safeParse({ type: 'location' }).success).toBe(false);
+    expect(actEquipmentQuerySchema.safeParse({ limit: 201 }).success).toBe(false);
+    expect(actEquipmentQuerySchema.safeParse({ q: 'x'.repeat(201) }).success).toBe(false);
   });
 });
