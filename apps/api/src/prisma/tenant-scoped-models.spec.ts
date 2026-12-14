@@ -226,6 +226,8 @@ describe('TENANT_SCOPED_MODELS (Phase 3+4 registry)', () => {
     'Asset',
     'AssetFieldValue',
     'AssetVersion',
+    'Act',
+    'ActItem',
     'Relation',
     'Article',
     'Folder',

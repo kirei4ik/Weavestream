@@ -171,6 +171,10 @@ export const AUDIT_ACTIONS = {
     dismiss: 'expiration.dismiss',
     restore: 'expiration.restore',
   },
+  act: {
+    create: 'act.create',
+    update: 'act.update',
+  },
   asset: {
     create: 'asset.create',
     update: 'asset.update',
@@ -420,6 +424,7 @@ export const ALL_AUDIT_ACTIONS: string[] = [
   ...Object.values(AUDIT_ACTIONS.password),
   ...Object.values(AUDIT_ACTIONS.export),
   ...Object.values(AUDIT_ACTIONS.alert),
+  ...Object.values(AUDIT_ACTIONS.act),
   ...Object.values(AUDIT_ACTIONS.asset),
   ...Object.values(AUDIT_ACTIONS.expiration),
   ...Object.values(AUDIT_ACTIONS.article),
