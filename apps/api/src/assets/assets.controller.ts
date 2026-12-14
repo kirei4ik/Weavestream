@@ -43,6 +43,7 @@ import {
   type UpdateAssetInput,
 } from '@weavestream/shared';
 import { AssetsService } from './assets.service.js';
+import { MovementPostingService } from './movement-posting.service.js';
 import { CurrentUser, type AuthedUser } from '../common/current-user.decorator.js';
 import { RequirePermission } from '../rbac/require-permission.decorator.js';
 import { RequireStepUp } from '../auth/step-up/require-step-up.decorator.js';
@@ -76,6 +77,7 @@ export class AssetsController {
   constructor(
     private readonly assets: AssetsService,
     private readonly permissions: PermissionService,
+    private readonly movements?: MovementPostingService,
   ) {}
 
   /**
@@ -153,9 +155,10 @@ export class AssetsController {
   @Get('counts-by-layout')
   @RequirePermission('asset.read', { companyIdFrom: 'params.companyId' })
   async countsByLayout(
+    @CurrentUser() actor: AuthedUser,
     @Param('companyId', new ParseUUIDPipe()) companyId: string,
   ) {
-    return this.assets.countsByLayout(companyId);
+    return this.assets.countsByLayout(actor, companyId);
   }
 
   /**
@@ -396,6 +399,19 @@ export class AssetsController {
     @Req() req: Request,
   ) {
     return this.assets.create(actor, companyId, dto, meta(req));
+  }
+
+  @Post(':id/post')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermission('asset.write', { companyIdFrom: 'params.companyId' })
+  async postMovement(
+    @CurrentUser() actor: AuthedUser,
+    @Param('companyId', new ParseUUIDPipe()) companyId: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Req() req: Request,
+  ) {
+    if (!this.movements) throw new ForbiddenException('Movement posting is not available.');
+    return this.movements.post(actor, companyId, id, meta(req));
   }
 
   @Patch(':id')
