@@ -187,9 +187,9 @@ export class MovementPostingService {
         if (plan.status === 400) throw new BadRequestException(plan.reason);
         throw new ConflictException(plan.reason);
       }
-      if (actItemId) {
-        await this.lockActLine(tx, companyId, movementId, deviceRef.id, actItemId);
-      }
+      const actLine = actItemId
+        ? await this.lockActLine(tx, companyId, movementId, deviceRef.id, actItemId)
+        : null;
 
       const audits: PersistedAuditEntry[] = [];
       const deviceAudit = await this.assets.updateWithin(
@@ -210,11 +210,23 @@ export class MovementPostingService {
           'The movement changed during posting. Nothing was saved.',
         );
       }
-      if (actItemId) {
-        await tx.actItem.update({
-          where: { id: actItemId },
+      if (actItemId && actLine) {
+        // updateMany, not update: the tenant guard rejects a write whose
+        // where has no companyId, and update() only accepts the unique id.
+        const linked = await tx.actItem.updateMany({
+          where: {
+            id: actItemId,
+            companyId,
+            actId: actLine.actId,
+            assetId: deviceRef.id,
+          },
           data: { movementId },
         });
+        if (linked.count !== 1) {
+          throw new ConflictException(
+            'The act line changed during posting. Nothing was saved.',
+          );
+        }
       }
       audits.push(
         await this.audit.logWithClient(tx, {
@@ -273,11 +285,17 @@ export class MovementPostingService {
     movementId: string,
     equipmentId: string,
     actItemId: string,
-  ): Promise<void> {
+  ): Promise<{ actId: string }> {
     const rows = await tx.$queryRaw<
-      Array<{ id: string; company_id: string; asset_id: string; movement_id: string | null }>
+      Array<{
+        id: string;
+        company_id: string;
+        act_id: string;
+        asset_id: string;
+        movement_id: string | null;
+      }>
     >`
-      SELECT id, company_id, asset_id, movement_id
+      SELECT id, company_id, act_id, asset_id, movement_id
       FROM act_items
       WHERE id = CAST(${actItemId} AS uuid)
       FOR UPDATE
@@ -299,7 +317,7 @@ export class MovementPostingService {
       );
     }
     const other = await tx.actItem.findFirst({
-      where: { movementId, NOT: { id: actItemId } },
+      where: { companyId, movementId, NOT: { id: actItemId } },
       select: { id: true },
     });
     if (other) {
@@ -307,6 +325,7 @@ export class MovementPostingService {
         'This movement is already linked to another act line. The draft was not changed.',
       );
     }
+    return { actId: row.act_id };
   }
 
   /**

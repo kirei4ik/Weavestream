@@ -11,6 +11,7 @@ import { SearchService } from '../search/search.service.js';
 import { StarsService } from '../stars/stars.service.js';
 import { FULL_PASSWORD_ACCESS } from '../passwords/password-access-policy.js';
 import { runWithTenantContext } from '@weavestream/shared/server';
+import { TenantScopeViolationError } from '../prisma/tenant-scoped-models.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 import type { AuditMeta } from './assets.service.js';
 import { AssetsService } from './assets.service.js';
@@ -672,6 +673,129 @@ describeIfDb('movement posting (Postgres)', () => {
     expect(await postingState(foreignMove.id)).toBe('draft');
   });
 
+  it('posts two act lines through the tenant-scope guard', async () => {
+    const computer = await makeDevice('computer');
+    const office = await makeDevice('office');
+    const number = `ACT-${randomUUID().slice(0, 8)}`;
+    const act = await prisma.act.create({
+      data: {
+        companyId,
+        number,
+        eventAt: new Date('2026-05-01T00:00:00.000Z'),
+        kind: 'v2',
+        authorId: adminId,
+        items: {
+          create: [
+            { companyId, position: 1, assetId: computer.id, expectedVersion: 1 },
+            { companyId, position: 2, assetId: office.id, expectedVersion: 1 },
+          ],
+        },
+      },
+      include: { items: { orderBy: { position: 'asc' } } },
+    });
+    const computerLine = act.items[0]!;
+    const officeLine = act.items[1]!;
+    const moveComputer = await makeMovement({
+      deviceSlug: 'computer',
+      deviceId: computer.id,
+      kind: 'v2',
+      at: '2026-05-02T10:00:00.000Z',
+      next: employeeId,
+      origin: stockId,
+      destination: deskId,
+      act: 'TEXT-A',
+      basis: 'slip-a',
+    });
+    const moveOffice = await makeMovement({
+      deviceSlug: 'office',
+      deviceId: office.id,
+      kind: 'v2',
+      at: '2026-05-02T11:00:00.000Z',
+      next: employeeId,
+      origin: stockId,
+      destination: deskId,
+      act: 'TEXT-B',
+      basis: 'slip-b',
+    });
+    const ctx = {
+      userId: adminId,
+      role: 'OPERATOR' as const,
+      email: admin.email,
+      allowedCompanyIds: [companyId],
+      isSuperAdmin: false,
+      globalAccess: 'NONE' as const,
+      requestId: 'mov-spec-link',
+      ip: '127.0.0.1',
+      userAgent: 'movement-posting-spec',
+    };
+    const postScoped = (movementId: string, actItemId?: string) =>
+      runWithTenantContext(ctx, () => posting.post(admin, companyId, movementId, META, actItemId));
+
+    const postedComputer = await postScoped(moveComputer.id, computerLine.id);
+    const postedOffice = await postScoped(moveOffice.id, officeLine.id);
+    expect(postedComputer.sourceDocument).toMatchObject({
+      actId: act.id,
+      actItemId: computerLine.id,
+      number,
+    });
+    expect(postedOffice.sourceDocument).toMatchObject({
+      actId: act.id,
+      actItemId: officeLine.id,
+      number,
+    });
+    expect(await raw(moveComputer.id, 'act')).toBe('TEXT-A');
+    expect(await raw(moveComputer.id, 'basis')).toBe('slip-a');
+    expect(await raw(moveOffice.id, 'act')).toBe('TEXT-B');
+    expect(await raw(moveOffice.id, 'basis')).toBe('slip-b');
+
+    const repeated = await postScoped(moveComputer.id, computerLine.id);
+    expect(repeated.sourceDocument?.actItemId).toBe(computerLine.id);
+
+    const second = await makeMovement({
+      deviceSlug: 'computer',
+      deviceId: computer.id,
+      kind: 'v4',
+      at: '2026-05-03T10:00:00.000Z',
+      previous: employeeId,
+      next: otherEmployeeId,
+      origin: deskId,
+      destination: otherPlaceId,
+    });
+    const duplicate = await expectStatus(postScoped(second.id, computerLine.id), 409);
+    expect(duplicate.message).toContain('already the basis');
+    expect(duplicate.message).not.toContain('Tenant scope');
+    expect(await postingState(second.id)).toBe('draft');
+
+    const wrongDevice = await expectStatus(postScoped(second.id, officeLine.id), 400);
+    expect(wrongDevice.message).toContain('different equipment');
+    expect(await postingState(second.id)).toBe('draft');
+
+    const foreignCompany = await prisma.company.create({
+      data: { name: 'Mov Spec Other', slug: `mov-spec-other-${randomUUID().slice(0, 8)}` },
+    });
+    const foreignDevice = await assets.create(
+      admin,
+      foreignCompany.id,
+      {
+        assetLayoutId: layouts.get('computer')!,
+        name: 'foreign computer',
+        fieldValues: { title: 'foreign computer', status: stockCode('computer'), usage_type: 'work' },
+      },
+      META,
+    );
+    const foreign = await makeAct(`ACT-${randomUUID().slice(0, 8)}`, foreignDevice.id, foreignCompany.id);
+    try {
+      const foreignResult = await expectStatus(postScoped(second.id, foreign.items[0]!.id), 400);
+      expect(foreignResult.message).toContain('not in this company');
+      expect(foreignResult.message).not.toContain(foreign.number);
+      expect(await postingState(second.id)).toBe('draft');
+    } finally {
+      await prisma.searchIndex.deleteMany({ where: { companyId: foreignCompany.id } });
+      await prisma.act.deleteMany({ where: { companyId: foreignCompany.id } });
+      await prisma.company.delete({ where: { id: foreignCompany.id } });
+    }
+  });
+
   it('posts a movement with only the historical act text and no link', async () => {
     const device = await makeDevice('computer');
     const movement = await makeMovement({
@@ -867,6 +991,9 @@ describeIfDb('movement posting (Postgres)', () => {
     try {
       await run;
     } catch (error) {
+      if (error instanceof TenantScopeViolationError) {
+        throw new Error(`tenant guard rejected the write: ${error.message}`);
+      }
       const http = error as { getStatus?: () => number; message?: string };
       expect(http.getStatus?.()).toBe(status);
       return { message: http.message ?? '' };
