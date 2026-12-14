@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import type { Me } from '../../lib/server-api/auth';
 import type { CompanyListItem } from '../../lib/server-api/companies';
 import type { LayoutSummary } from '@weavestream/shared';
-import { canAccessAdminShell, initialsFromName } from '../../lib/roles';
+import { canAccessAdminShell, canWriteCompany, initialsFromName } from '../../lib/roles';
 import { companyShellNav } from '../../lib/company-shell-nav';
 import { LayoutSwatch } from '../ui';
 import { Sidebar, type SidebarSection } from './sidebar';
@@ -156,6 +156,9 @@ export function CompanyShell({
         .filter((l) => (counts[l.id] ?? 0) > 0);
 
   const showDomains = isAdmin || portalHasDomains;
+  // Acts are operator drafts. READONLY and the portal must not receive
+  // a link to the document list.
+  const showActs = isAdmin && canWriteCompany(me, company.id);
   const showPasswords = isAdmin || portalHasPasswords;
   const showIpam = isAdmin || (portalHasSubnets ?? false);
   // Portal nav is intentionally a subset: no All-assets catch-all.
@@ -183,6 +186,16 @@ export function CompanyShell({
                 label: 'All assets',
                 icon: 'box' as const,
                 href: `${base}/assets`,
+              },
+            ]
+          : []),
+        ...(showActs
+          ? [
+              {
+                id: 'acts',
+                label: 'Acts',
+                icon: 'doc' as const,
+                href: `${base}/acts`,
               },
             ]
           : []),
