@@ -21,6 +21,10 @@ describe('formatDateTime', () => {
     expect(formatDateTime(NOON_UTC, 'Asia/Kolkata')).toBe(
       'Jul 1, 2026, 05:30 PM',
     );
+    // Moscow is UTC+3 year-round. Movement cards pass this zone explicitly.
+    expect(formatDateTime('2024-01-02T10:00:00.000Z', 'Europe/Moscow')).toBe(
+      'Jan 2, 2024, 01:00 PM',
+    );
   });
 
   it('accepts a Date as well as an ISO string', () => {

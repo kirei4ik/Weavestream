@@ -67,6 +67,12 @@ import { differenceDisplayValue, parseFieldDiffs } from '../integrations/field-d
 import { sourceRecordUrl } from '../integrations/drivers/source-urls.js';
 import { actorCanReadMovements } from './movement-access.js';
 import { stampMovementExpectedVersion } from './movement-draft.js';
+import {
+  equipmentPointerSlug,
+  findLastPostedMovement,
+  isEquipmentLayout,
+  type LastPostedMovement,
+} from './last-movement.js';
 import { movementSourcesById, type MovementSourceDocument } from './movement-source.js';
 import {
   MOVEMENT_LAYOUT_SLUG,
@@ -531,6 +537,12 @@ export interface SerializedAsset {
   isStarred: boolean;
   /** Set only for a movement. Null when no act line points at it. */
   sourceDocument?: MovementSourceDocument | null;
+  /**
+   * Equipment detail only. The latest posted movement, or null when the
+   * caller may read movements and none is posted. Absent on list rows.
+   * Callers who cannot read movements receive null and no id or name.
+   */
+  lastPostedMovement?: LastPostedMovement | null;
 }
 
 type LayoutWithFields = AssetLayout & { fields: AssetField[] };
@@ -1082,7 +1094,31 @@ export class AssetsService {
       serialized.integrationSections = await this.readIntegrationSections(companyId, id);
     }
     await this.attachMovementSources(companyId, [serialized]);
+    await this.attachLastPostedMovement(actor, companyId, serialized);
     return serialized;
+  }
+
+  /**
+   * Card date and link for the six equipment types. The source is posted
+   * movements only. A reader without movement access gets null, not a
+   * redacted object that still carries the id.
+   */
+  private async attachLastPostedMovement(
+    actor: AuthedUser,
+    companyId: string,
+    row: SerializedAsset,
+  ): Promise<void> {
+    if (!isEquipmentLayout(row.layoutSlug)) return;
+    if (!(await actorCanReadMovements(this.prisma, actor, companyId))) {
+      row.lastPostedMovement = null;
+      return;
+    }
+    row.lastPostedMovement = await findLastPostedMovement(
+      this.prisma,
+      companyId,
+      row.layoutSlug,
+      row.id,
+    );
   }
 
   /** Movement rows only. Readers who cannot see movements never reach this with those rows. */
@@ -1191,7 +1227,7 @@ export class AssetsService {
     const layout = await this.loadLayout(input.assetLayoutId);
     if (layout.archivedAt)
       throw new BadRequestException('Cannot create assets on an archived layout');
-    const systemSlug = systemFieldSlug(input.fieldValues);
+    const systemSlug = systemFieldSlug(input.fieldValues) ?? equipmentPointerSlug(input.fieldValues);
     if (systemSlug) {
       throw new BadRequestException(`"${systemSlug}" is a system field and cannot be set by the client.`);
     }
@@ -1334,7 +1370,7 @@ export class AssetsService {
       throw new BadRequestException('Cannot edit an archived asset — restore it first.');
     const blocked = movementMutationBlock(existing.postingState);
     if (blocked) throw new ForbiddenException(blocked);
-    const systemSlug = systemFieldSlug(input.fieldValues);
+    const systemSlug = systemFieldSlug(input.fieldValues) ?? equipmentPointerSlug(input.fieldValues);
     if (systemSlug) {
       throw new BadRequestException(`"${systemSlug}" is a system field and cannot be set by the client.`);
     }

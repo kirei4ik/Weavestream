@@ -131,6 +131,15 @@ export default async function AssetDetailPage({
             </Link>
           </p>
         )}
+        {asset.lastPostedMovement && (
+          <p style={{ marginTop: 8 }}>
+            <Link href={`/admin/companies/${companyId}/assets/${asset.lastPostedMovement.id}`}>
+              {asset.lastPostedMovement.name}
+            </Link>
+            {' · '}
+            {formatDateTime(asset.lastPostedMovement.eventAt, timeZone)}
+          </p>
+        )}
         <div
           className="detail-grid-main-aside"
           style={{
