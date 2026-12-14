@@ -33,6 +33,8 @@ import {
   redactAssetVersionsSchema,
   restoreAssetVersionSchema,
   updateAssetSchema,
+  postMovementSchema,
+  type PostMovementInput,
   type BulkAssetIdsInput,
   type BulkCloneAssetsInput,
   type AssetVersionListQuery,
@@ -408,10 +410,11 @@ export class AssetsController {
     @CurrentUser() actor: AuthedUser,
     @Param('companyId', new ParseUUIDPipe()) companyId: string,
     @Param('id', new ParseUUIDPipe()) id: string,
+    @Body(new ZodBody(postMovementSchema)) dto: PostMovementInput,
     @Req() req: Request,
   ) {
     if (!this.movements) throw new ForbiddenException('Movement posting is not available.');
-    return this.movements.post(actor, companyId, id, meta(req));
+    return this.movements.post(actor, companyId, id, meta(req), dto.actItemId);
   }
 
   @Patch(':id')

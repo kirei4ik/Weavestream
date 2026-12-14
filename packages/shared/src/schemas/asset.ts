@@ -226,6 +226,21 @@ export const assetSummarySchema = z.object({
   references: z.record(z.string(), assetReferenceEntrySchema),
   /** True if the signed-in user has starred this asset (detail only). */
   isStarred: z.boolean(),
+  /**
+   * Present only on a movement the caller may read. The act is reached by
+   * this id, never by matching the historical text number. Null when the
+   * movement has no act line.
+   */
+  sourceDocument: z
+    .object({
+      actId: z.guid(),
+      actItemId: z.guid(),
+      number: z.string(),
+      kind: z.string(),
+    })
+    .strict()
+    .nullable()
+    .optional(),
 });
 
 export const assetPageSchema = z.object({

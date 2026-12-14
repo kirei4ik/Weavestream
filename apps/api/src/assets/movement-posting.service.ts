@@ -77,6 +77,7 @@ export class MovementPostingService {
     companyId: string,
     movementId: string,
     meta: AuditMeta,
+    actItemId?: string,
   ) {
     if (!(await actorCanPostMovement(this.prisma, actor, companyId))) {
       throw new ForbiddenException(
@@ -99,6 +100,7 @@ export class MovementPostingService {
         throw new NotFoundException();
       }
       if (movement.postingState === 'posted') {
+        if (actItemId) await this.assertSamePostedLink(tx, companyId, movementId, actItemId);
         return { audits: [] as PersistedAuditEntry[] };
       }
       if (movement.postingState !== 'draft') {
@@ -185,6 +187,9 @@ export class MovementPostingService {
         if (plan.status === 400) throw new BadRequestException(plan.reason);
         throw new ConflictException(plan.reason);
       }
+      if (actItemId) {
+        await this.lockActLine(tx, companyId, movementId, deviceRef.id, actItemId);
+      }
 
       const audits: PersistedAuditEntry[] = [];
       const deviceAudit = await this.assets.updateWithin(
@@ -205,6 +210,12 @@ export class MovementPostingService {
           'The movement changed during posting. Nothing was saved.',
         );
       }
+      if (actItemId) {
+        await tx.actItem.update({
+          where: { id: actItemId },
+          data: { movementId },
+        });
+      }
       audits.push(
         await this.audit.logWithClient(tx, {
           actorId: actor.id,
@@ -219,6 +230,7 @@ export class MovementPostingService {
             postingState: 'posted',
             equipmentId: deviceRef.id,
             changes: plan.changes,
+            ...(actItemId ? { actItemId } : {}),
           },
         }),
       );
@@ -227,6 +239,74 @@ export class MovementPostingService {
 
     for (const entry of outcome.audits) this.audit.dispatch(entry);
     return this.assets.get(actor, companyId, movementId);
+  }
+
+  /**
+   * A repeat of a posted movement may name the same act line and nothing else.
+   * A different line, or a line from another company, does not change the row.
+   */
+  private async assertSamePostedLink(
+    tx: Prisma.TransactionClient,
+    companyId: string,
+    movementId: string,
+    actItemId: string,
+  ): Promise<void> {
+    const item = await tx.actItem.findFirst({
+      where: { id: actItemId, companyId, movementId },
+      select: { id: true },
+    });
+    if (!item) {
+      throw new ConflictException(
+        'The movement is already posted. The act link was not changed.',
+      );
+    }
+  }
+
+  /**
+   * Lock the act line and refuse a second movement, another company, or
+   * equipment that is not the device on this draft. The caller writes the
+   * link only after the draft is marked posted, in the same transaction.
+   */
+  private async lockActLine(
+    tx: Prisma.TransactionClient,
+    companyId: string,
+    movementId: string,
+    equipmentId: string,
+    actItemId: string,
+  ): Promise<void> {
+    const rows = await tx.$queryRaw<
+      Array<{ id: string; company_id: string; asset_id: string; movement_id: string | null }>
+    >`
+      SELECT id, company_id, asset_id, movement_id
+      FROM act_items
+      WHERE id = CAST(${actItemId} AS uuid)
+      FOR UPDATE
+    `;
+    const row = rows[0];
+    if (!row || row.company_id !== companyId) {
+      throw new BadRequestException(
+        'The act line is not in this company. The draft was not changed.',
+      );
+    }
+    if (row.asset_id !== equipmentId) {
+      throw new BadRequestException(
+        'The act line names different equipment. The draft was not changed.',
+      );
+    }
+    if (row.movement_id && row.movement_id !== movementId) {
+      throw new ConflictException(
+        'This act line is already the basis of another movement. The draft was not changed.',
+      );
+    }
+    const other = await tx.actItem.findFirst({
+      where: { movementId, NOT: { id: actItemId } },
+      select: { id: true },
+    });
+    if (other) {
+      throw new ConflictException(
+        'This movement is already linked to another act line. The draft was not changed.',
+      );
+    }
   }
 
   /**

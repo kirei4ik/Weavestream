@@ -201,6 +201,13 @@ export class ActsService {
         ]);
         await this.lockAssets(tx, companyId, assetIds);
         await this.assertHeader(tx, companyId, mergedHeader);
+        const nextAssetIds = new Set(nextItems.map((item) => item.assetId));
+        if (existing.some((item) => item.movementId && !nextAssetIds.has(item.assetId))) {
+          throw new ConflictException({
+            error: 'ActLinkFixed',
+            message: 'A line that is the basis of a movement cannot be removed.',
+          });
+        }
         const versions = await this.snapshotLines(tx, companyId, nextItems, kept);
         await tx.act.updateMany({
           where: { id, companyId },
@@ -216,7 +223,13 @@ export class ActsService {
             version: { increment: 1 },
           },
         });
-        await this.replaceItems(tx, companyId, id, versions);
+        await this.replaceItems(
+          tx,
+          companyId,
+          id,
+          versions,
+          new Map(existing.map((item) => [item.assetId, item.movementId])),
+        );
         await this.audit.logWithClient(tx, {
           actorId: actor.id,
           action: AUDIT_ACTIONS.act.update,
@@ -431,6 +444,7 @@ export class ActsService {
     companyId: string,
     actId: string,
     items: Array<{ assetId: string; position: number; expectedVersion: number }>,
+    movementIds: Map<string, string | null> = new Map(),
   ): Promise<void> {
     await tx.actItem.deleteMany({ where: { actId, companyId } });
     if (items.length === 0) return;
@@ -441,6 +455,7 @@ export class ActsService {
         position: item.position,
         assetId: item.assetId,
         expectedVersion: item.expectedVersion,
+        movementId: movementIds.get(item.assetId) ?? null,
       })),
     });
   }
@@ -530,6 +545,7 @@ export class ActsService {
           layoutSlug: asset?.slug ?? '',
           layoutName: asset?.layoutName ?? '',
           expectedVersion: item.expectedVersion,
+          movementId: item.movementId,
         };
       }),
     };

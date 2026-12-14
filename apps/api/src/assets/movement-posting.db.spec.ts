@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
+import type { PermissionService } from '../rbac/permission.service.js';
+import { ActsService } from '../acts/acts.service.js';
 import { AuditLogService } from '../audit/audit.service.js';
 import { FieldTypesRegistry } from '../field-types/field-types.registry.js';
 import { RelationsService } from '../relations/relations.service.js';
@@ -78,6 +81,9 @@ describeIfDb('movement posting (Postgres)', () => {
   );
   const posting = new MovementPostingService(prisma, assets, audit);
   const search = new SearchService(prisma);
+  const acts = new ActsService(prisma, audit, {
+    can: async (actor: AuthedUser) => ({ allowed: actor.id === adminId }),
+  } as unknown as PermissionService);
 
   let companyId = '';
   let adminId = '';
@@ -133,6 +139,8 @@ describeIfDb('movement posting (Postgres)', () => {
       { slug: 'next_user', name: 'To', fieldType: 'ASSET_REFERENCE' },
       { slug: 'origin', name: 'Origin', fieldType: 'ASSET_REFERENCE' },
       { slug: 'destination', name: 'Destination', fieldType: 'ASSET_REFERENCE' },
+      { slug: 'act', name: 'Act number', fieldType: 'TEXT' },
+      { slug: 'basis', name: 'Basis', fieldType: 'TEXT' },
     ]);
 
     employeeId = (await makeSimple('employee', 'Emp A')).id;
@@ -513,6 +521,182 @@ describeIfDb('movement posting (Postgres)', () => {
     expect(await raw(device.id, 'status')).toBe(useCode('computer'));
   });
 
+  it('links one act line when posting and leaves the text fields unchanged', async () => {
+    const device = await makeDevice('computer');
+    const marker = `HIST-${randomUUID().slice(0, 8)}`;
+    const number = `ACT-${randomUUID().slice(0, 8)}`;
+    const movement = await makeMovement({
+      deviceSlug: 'computer',
+      deviceId: device.id,
+      kind: 'v2',
+      at: '2026-02-02T10:00:00.000Z',
+      next: employeeId,
+      origin: stockId,
+      destination: deskId,
+      act: marker,
+      basis: 'paper slip',
+    });
+    const act = await makeAct(number, device.id);
+    const itemId = act.items[0]!.id;
+
+    const posted = await posting.post(admin, companyId, movement.id, META, itemId);
+    expect(posted.sourceDocument).toEqual({
+      actId: act.id,
+      actItemId: itemId,
+      number,
+      kind: 'v2',
+    });
+    expect(await raw(movement.id, 'act')).toBe(marker);
+    expect(await raw(movement.id, 'basis')).toBe('paper slip');
+    expect(posted.fieldValues.act).toBe(marker);
+    expect(posted.fieldValues.basis).toBe('paper slip');
+
+    const again = await posting.post(admin, companyId, movement.id, META, itemId);
+    expect(again.sourceDocument?.actItemId).toBe(itemId);
+
+    const view = await acts.get(admin, companyId, act.id);
+    expect(view.items.map((item) => item.movementId)).toEqual([movement.id]);
+
+    const listed = await assets.list(admin, companyId, { layoutId: layouts.get('movement')! });
+    expect(listed.items.find((row) => row.id === movement.id)?.sourceDocument?.number).toBe(number);
+
+    const denied = await expectStatus(assets.get(reader, companyId, movement.id), 404);
+    expect(denied.message).not.toContain(number);
+    expect(denied.message).not.toContain(marker);
+    const related = await relations.listRelated({
+      actor: reader,
+      companyId,
+      entityType: 'asset',
+      entityId: device.id,
+    });
+    expect(JSON.stringify(related)).not.toContain(movement.id);
+    expect(JSON.stringify(related)).not.toContain(number);
+    await expect(acts.get(reader, companyId, act.id)).rejects.toBeInstanceOf(ForbiddenException);
+
+    const changedLink = await expectStatus(
+      posting.post(admin, companyId, movement.id, META, randomUUID()),
+      409,
+    );
+    expect(changedLink.message).toContain('already posted');
+    expect(await raw(movement.id, 'act')).toBe(marker);
+  });
+
+  it('refuses a second movement, another company, and a different device', async () => {
+    const device = await makeDevice('computer');
+    const otherDevice = await makeDevice('computer');
+    const first = await makeMovement({
+      deviceSlug: 'computer',
+      deviceId: device.id,
+      kind: 'v2',
+      at: '2026-03-02T10:00:00.000Z',
+      next: employeeId,
+      origin: stockId,
+      destination: deskId,
+      act: 'OLD-NUMBER',
+      basis: 'kept',
+    });
+    const line = await makeAct(`ACT-${randomUUID().slice(0, 8)}`, device.id);
+    await posting.post(admin, companyId, first.id, META, line.items[0]!.id);
+    expect(await raw(first.id, 'act')).toBe('OLD-NUMBER');
+
+    const second = await makeMovement({
+      deviceSlug: 'computer',
+      deviceId: device.id,
+      kind: 'v4',
+      at: '2026-03-03T10:00:00.000Z',
+      previous: employeeId,
+      next: otherEmployeeId,
+      origin: deskId,
+      destination: otherPlaceId,
+    });
+    const duplicate = await expectStatus(
+      posting.post(admin, companyId, second.id, META, line.items[0]!.id),
+      409,
+    );
+    expect(duplicate.message).toContain('already the basis');
+    expect(await postingState(second.id)).toBe('draft');
+    expect(await raw(device.id, 'employee')).toEqual([employeeId]);
+
+    const mismatch = await makeAct(`ACT-${randomUUID().slice(0, 8)}`, otherDevice.id);
+    const mismatchMove = await makeMovement({
+      deviceSlug: 'computer',
+      deviceId: device.id,
+      kind: 'v4',
+      at: '2026-03-04T10:00:00.000Z',
+      previous: employeeId,
+      next: otherEmployeeId,
+      origin: deskId,
+      destination: otherPlaceId,
+    });
+    const wrongDevice = await expectStatus(
+      posting.post(admin, companyId, mismatchMove.id, META, mismatch.items[0]!.id),
+      400,
+    );
+    expect(wrongDevice.message).toContain('different equipment');
+    expect(await postingState(mismatchMove.id)).toBe('draft');
+
+    const foreignCompany = await prisma.company.create({
+      data: { name: 'Mov Spec Other', slug: 'mov-spec-other' },
+    });
+    const foreignDevice = await assets.create(
+      admin,
+      foreignCompany.id,
+      {
+        assetLayoutId: layouts.get('computer')!,
+        name: 'foreign computer',
+        fieldValues: {
+          title: 'foreign computer',
+          status: stockCode('computer'),
+          usage_type: 'work',
+        },
+      },
+      META,
+    );
+    const foreign = await makeAct(`ACT-${randomUUID().slice(0, 8)}`, foreignDevice.id, foreignCompany.id);
+    const foreignMove = await makeMovement({
+      deviceSlug: 'computer',
+      deviceId: device.id,
+      kind: 'v4',
+      at: '2026-03-05T10:00:00.000Z',
+      previous: employeeId,
+      next: otherEmployeeId,
+      origin: deskId,
+      destination: otherPlaceId,
+    });
+    const foreignResult = await expectStatus(
+      posting.post(admin, companyId, foreignMove.id, META, foreign.items[0]!.id),
+      400,
+    );
+    expect(foreignResult.message).toContain('not in this company');
+    expect(foreignResult.message).not.toContain(foreign.number);
+    expect(await postingState(foreignMove.id)).toBe('draft');
+  });
+
+  it('posts a movement with only the historical act text and no link', async () => {
+    const device = await makeDevice('computer');
+    const movement = await makeMovement({
+      deviceSlug: 'computer',
+      deviceId: device.id,
+      kind: 'v2',
+      at: '2026-04-02T10:00:00.000Z',
+      next: employeeId,
+      origin: stockId,
+      destination: deskId,
+      act: 'LEGACY-42',
+      basis: 'notebook',
+    });
+    const posted = await posting.post(admin, companyId, movement.id, META);
+    expect(posted.sourceDocument).toBeNull();
+    expect(await raw(movement.id, 'act')).toBe('LEGACY-42');
+    expect(await raw(movement.id, 'basis')).toBe('notebook');
+    const repeat = await expectStatus(
+      posting.post(admin, companyId, movement.id, META, randomUUID()),
+      409,
+    );
+    expect(repeat.message).toContain('already posted');
+    expect(await raw(movement.id, 'act')).toBe('LEGACY-42');
+  });
+
   it('does not post a legacy row', async () => {
     const device = await makeDevice('computer');
     const movement = await makeMovement({
@@ -630,6 +814,8 @@ describeIfDb('movement posting (Postgres)', () => {
     next?: string;
     origin?: string;
     destination?: string;
+    act?: string;
+    basis?: string;
   }) {
     const name = input.name ?? `move ${input.kind} ${randomUUID().slice(0, 8)}`;
     return assets.create(
@@ -647,6 +833,8 @@ describeIfDb('movement posting (Postgres)', () => {
           ...(input.next ? { next_user: input.next } : {}),
           ...(input.origin ? { origin: input.origin } : {}),
           ...(input.destination ? { destination: input.destination } : {}),
+          ...(input.act !== undefined ? { act: input.act } : {}),
+          ...(input.basis !== undefined ? { basis: input.basis } : {}),
         },
       },
       META,
@@ -686,12 +874,37 @@ describeIfDb('movement posting (Postgres)', () => {
     throw new Error(`expected HTTP ${status}`);
   }
 
+  function makeAct(number: string, assetId: string, ownerCompany = companyId) {
+    return prisma.act.create({
+      data: {
+        companyId: ownerCompany,
+        number,
+        eventAt: new Date('2026-01-01T00:00:00.000Z'),
+        kind: 'v2',
+        authorId: adminId,
+        items: {
+          create: {
+            companyId: ownerCompany,
+            position: 1,
+            assetId,
+            expectedVersion: 1,
+          },
+        },
+      },
+      include: { items: true },
+    });
+  }
+
   async function cleanup(): Promise<void> {
-    const company = await prisma.company.findFirst({ where: { slug: COMPANY_SLUG }, select: { id: true } });
-    if (company) {
+    const companies = await prisma.company.findMany({
+      where: { slug: { in: [COMPANY_SLUG, 'mov-spec-other'] } },
+      select: { id: true },
+    });
+    for (const company of companies) {
       // audit_log is append-only (migration 0032). company_id has no FK, so
       // the company row can go and the audit rows stay.
       await prisma.searchIndex.deleteMany({ where: { companyId: company.id } });
+      await prisma.act.deleteMany({ where: { companyId: company.id } });
       await prisma.company.delete({ where: { id: company.id } });
     }
     const layouts = await prisma.assetLayout.findMany({ where: { name: LAYOUT_NAME }, select: { id: true } });

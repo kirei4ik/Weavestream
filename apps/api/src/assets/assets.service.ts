@@ -67,6 +67,7 @@ import { differenceDisplayValue, parseFieldDiffs } from '../integrations/field-d
 import { sourceRecordUrl } from '../integrations/drivers/source-urls.js';
 import { actorCanReadMovements } from './movement-access.js';
 import { stampMovementExpectedVersion } from './movement-draft.js';
+import { movementSourcesById, type MovementSourceDocument } from './movement-source.js';
 import {
   MOVEMENT_LAYOUT_SLUG,
   movementMutationBlock,
@@ -528,6 +529,8 @@ export interface SerializedAsset {
    * True if the signed-in user has starred this asset.
    */
   isStarred: boolean;
+  /** Set only for a movement. Null when no act line points at it. */
+  sourceDocument?: MovementSourceDocument | null;
 }
 
 type LayoutWithFields = AssetLayout & { fields: AssetField[] };
@@ -810,6 +813,7 @@ export class AssetsService {
     // Integration metadata is staff-only: a client reader's rows keep the
     // empty defaults and no sync lookup is made.
     if (actor.role !== 'CLIENT_USER') await this.hydrateSyncMetadata(companyId, serialized);
+    await this.attachMovementSources(companyId, serialized);
     return {
       items: serialized,
       nextCursor: hasMore ? slice[slice.length - 1]!.id : null,
@@ -1077,7 +1081,21 @@ export class AssetsService {
       });
       serialized.integrationSections = await this.readIntegrationSections(companyId, id);
     }
+    await this.attachMovementSources(companyId, [serialized]);
     return serialized;
+  }
+
+  /** Movement rows only. Readers who cannot see movements never reach this with those rows. */
+  private async attachMovementSources(companyId: string, rows: SerializedAsset[]): Promise<void> {
+    const movementIds = rows
+      .filter((row) => row.layoutSlug === MOVEMENT_LAYOUT_SLUG)
+      .map((row) => row.id);
+    if (movementIds.length === 0) return;
+    const sources = await movementSourcesById(this.prisma, companyId, movementIds);
+    for (const row of rows) {
+      if (row.layoutSlug !== MOVEMENT_LAYOUT_SLUG) continue;
+      row.sourceDocument = sources.get(row.id) ?? null;
+    }
   }
 
   private async readIntegrationSections(

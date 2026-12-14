@@ -1,4 +1,4 @@
-import { actEquipmentQuerySchema, createActSchema, updateActSchema } from './act.js';
+import { actEquipmentQuerySchema, createActSchema, postMovementSchema, updateActSchema } from './act.js';
 
 const header = {
   number: 'A-1',
@@ -84,5 +84,19 @@ describe('act equipment query', () => {
     expect(actEquipmentQuerySchema.safeParse({ type: 'location' }).success).toBe(false);
     expect(actEquipmentQuerySchema.safeParse({ limit: 201 }).success).toBe(false);
     expect(actEquipmentQuerySchema.safeParse({ q: 'x'.repeat(201) }).success).toBe(false);
+  });
+});
+
+describe('post movement body', () => {
+  it('accepts an empty body and one act line id', () => {
+    expect(postMovementSchema.parse(undefined)).toEqual({});
+    expect(postMovementSchema.parse({})).toEqual({});
+    const id = '33333333-3333-4333-8333-333333333333';
+    expect(postMovementSchema.parse({ actItemId: id })).toEqual({ actItemId: id });
+  });
+
+  it('rejects a second field and a bad id', () => {
+    expect(postMovementSchema.safeParse({ actItemId: 'nope' }).success).toBe(false);
+    expect(postMovementSchema.safeParse({ movementId: assetA }).success).toBe(false);
   });
 });
