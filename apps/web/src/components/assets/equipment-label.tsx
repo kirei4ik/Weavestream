@@ -39,6 +39,53 @@ export function EquipmentLabel({
   );
 }
 
+/**
+ * A4 self-adhesive sheet profile (task 04), millimetres.
+ *
+ * A4 210×297, 8 mm margins → 194×281 usable. A 60×40 mm sticker with a 4 mm
+ * horizontal and 2 mm vertical gap gives 3 columns × 6 rows = 18 cells:
+ * 3·60 + 2·4 = 188 ≤ 194 and 6·40 + 5·2 = 250 ≤ 281. Geometry that does not
+ * fit the page is refused by `A4_SHEET` below instead of silently printing
+ * over the margin — the physical sheet type still has to be confirmed on an
+ * actual sample before a print run.
+ */
+export const A4_SHEET: {
+  pageWidthMm: number; pageHeightMm: number; marginMm: number;
+  cellWidthMm: number; cellHeightMm: number; gapXMm: number; gapYMm: number;
+  readonly columns: number; readonly rows: number; readonly perPage: number;
+} = {
+  pageWidthMm: 210,
+  pageHeightMm: 297,
+  marginMm: 8,
+  cellWidthMm: 60,
+  cellHeightMm: 40,
+  gapXMm: 4,
+  gapYMm: 2,
+  get columns(): number {
+    return Math.floor((this.pageWidthMm - 2 * this.marginMm + this.gapXMm) / (this.cellWidthMm + this.gapXMm));
+  },
+  get rows(): number {
+    return Math.floor((this.pageHeightMm - 2 * this.marginMm + this.gapYMm) / (this.cellHeightMm + this.gapYMm));
+  },
+  get perPage(): number {
+    return this.columns * this.rows;
+  },
+};
+
+/** Fails when the profile cannot fit — callers must not print a clipped sheet. */
+export function assertSheetFits(profile = A4_SHEET): void {
+  const width = profile.columns * profile.cellWidthMm + (profile.columns - 1) * profile.gapXMm;
+  const height = profile.rows * profile.cellHeightMm + (profile.rows - 1) * profile.gapYMm;
+  if (
+    profile.columns < 1 ||
+    profile.rows < 1 ||
+    width > profile.pageWidthMm - 2 * profile.marginMm ||
+    height > profile.pageHeightMm - 2 * profile.marginMm
+  ) {
+    throw new Error(`Label sheet geometry does not fit: ${width}×${height} mm`);
+  }
+}
+
 /** Print styles shared by every label surface (single sticker and bulk sheet). */
 export const LABEL_PRINT_CSS = `
   .label-page { padding: 24px; font-family: system-ui, sans-serif; }
@@ -57,6 +104,9 @@ export const LABEL_PRINT_CSS = `
   .label-model { font-size: 8pt; color: #111; margin-top: 1mm; overflow-wrap: anywhere; hyphens: auto; }
   .label-qr { flex: 0 0 auto; width: 22mm; height: 22mm; }
   .label-qr svg { display: block; width: 100%; height: 100%; }
+  /* A4 sheet grid (task 04): cells flow left to right, row by row; one
+     .label-sheet-page per printed page, no trailing empty page. */
+  .label-sheet-page { display: grid; grid-template-columns: repeat(var(--cols), var(--cell-w)); gap: var(--gap-y) var(--gap-x); margin-bottom: 8mm; }
   @media print {
     @page { margin: 8mm; }
     .label-page { padding: 0; }
@@ -64,5 +114,8 @@ export const LABEL_PRINT_CSS = `
     /* One sticker per printed page until task 04 adds the A4 grid. */
     .label-sheet { border: 1px solid #111; break-inside: avoid; break-after: page; }
     .label-sheet:last-of-type { break-after: auto; }
+    .label-grid .label-sheet { break-after: auto; }
+    .label-sheet-page { page-break-after: always; break-after: page; margin-bottom: 0; }
+    .label-sheet-page:last-of-type { page-break-after: auto; break-after: auto; }
   }
 `;

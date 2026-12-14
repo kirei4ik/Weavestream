@@ -12,7 +12,7 @@ import {
 } from '../../../../../../lib/api-config';
 import { lookupAssetCodes, normalizeEquipmentCode } from '../../../../../../lib/equipment-registry-client';
 import { qrSvgPath } from '../../../../../../lib/qr-svg';
-import { EquipmentLabel, LABEL_PRINT_CSS } from '../../../../../../components/assets/equipment-label';
+import { A4_SHEET, assertSheetFits, EquipmentLabel, LABEL_PRINT_CSS } from '../../../../../../components/assets/equipment-label';
 import { LabelPrintButton } from '../[assetId]/label/print-button';
 
 export const dynamic = 'force-dynamic';
@@ -27,7 +27,7 @@ const MAX_LABELS = 200;
 
 type PageProps = {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ ids?: string; auto?: string }>;
+  searchParams: Promise<{ ids?: string; auto?: string; sheet?: string }>;
 };
 
 /**
@@ -41,7 +41,11 @@ type PageProps = {
  */
 export default async function BulkLabelsPage({ params, searchParams }: PageProps) {
   const { id: companyId } = await params;
-  const { ids: idsParam, auto } = await searchParams;
+  const { ids: idsParam, auto, sheet } = await searchParams;
+  // `sheet=a4` lays the same stickers out on A4 self-adhesive sheets (task 04);
+  // the default stays one sticker per printed page (task 02).
+  const useSheet = sheet === 'a4';
+  if (useSheet) assertSheetFits(A4_SHEET);
 
   await requireMe();
   if (!idsParam) notFound();
@@ -121,7 +125,10 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
         <LabelPrintButton auto={auto === '1'} disabled={printable.length === 0} />
         <Link href={`/admin/companies/${companyId}/assets`}>К списку</Link>
         <span className="label-hint">
-          Наклеек к печати: {printable.length} из {ids.length} выбранных. Одна наклейка на страницу.
+          Наклеек к печати: {printable.length} из {ids.length} выбранных.
+          {useSheet
+            ? ` Лист А4: ${A4_SHEET.columns}×${A4_SHEET.rows} = ${A4_SHEET.perPage} на страницу, поля ${A4_SHEET.marginMm} мм.`
+            : ' Одна наклейка на страницу.'}
         </span>
       </div>
       {skippedNotes.length > 0 && (
@@ -134,16 +141,45 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
           Печатать нечего: ни у одного выбранного устройства нет подтверждённого постоянного номера.
         </p>
       ) : (
-        printable.map((label) => (
-          <EquipmentLabel
-            key={label.id}
-            code={label.code}
-            layoutName={label.layoutName}
-            modelLine={label.modelLine}
-            qr={qrSvgPath(label.qrValue)}
-            qrValue={label.qrValue}
-          />
-        ))
+        useSheet ? (
+          <div
+            className="label-grid"
+            style={{
+              '--cols': A4_SHEET.columns,
+              '--cell-w': `${A4_SHEET.cellWidthMm}mm`,
+              '--gap-x': `${A4_SHEET.gapXMm}mm`,
+              '--gap-y': `${A4_SHEET.gapYMm}mm`,
+            } as React.CSSProperties}
+          >
+            {Array.from({ length: Math.ceil(printable.length / A4_SHEET.perPage) }, (_, pageIndex) => (
+              <div className="label-sheet-page" key={`page-${pageIndex}`}>
+                {printable
+                  .slice(pageIndex * A4_SHEET.perPage, (pageIndex + 1) * A4_SHEET.perPage)
+                  .map((label) => (
+                    <EquipmentLabel
+                      key={label.id}
+                      code={label.code}
+                      layoutName={label.layoutName}
+                      modelLine={label.modelLine}
+                      qr={qrSvgPath(label.qrValue)}
+                      qrValue={label.qrValue}
+                    />
+                  ))}
+              </div>
+            ))}
+          </div>
+        ) : (
+          printable.map((label) => (
+            <EquipmentLabel
+              key={label.id}
+              code={label.code}
+              layoutName={label.layoutName}
+              modelLine={label.modelLine}
+              qr={qrSvgPath(label.qrValue)}
+              qrValue={label.qrValue}
+            />
+          ))
+        )
       )}
     </main>
   );
