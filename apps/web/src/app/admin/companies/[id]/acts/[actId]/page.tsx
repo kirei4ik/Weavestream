@@ -7,6 +7,7 @@ import { throwUnlessFound } from '../../../../../../lib/server-api/core';
 import { getAct } from '../../../../../../lib/server-api/acts';
 import { getActiveLayouts } from '../../../../../../lib/server-api/layouts';
 import { canWriteCompany } from '../../../../../../lib/roles';
+import Link from 'next/link';
 import { PageBody, PageHeader } from '../../../../../../components/shell/page-header';
 import { Panel } from '../../../../../../components/ui';
 import { buildTerm } from '../../../../../../lib/term';
@@ -40,6 +41,11 @@ export default async function ActDetailPage({
         crumbs={companyCrumbs(term, company, { label: 'Acts', href: `/admin/companies/${companyId}/acts` })}
         title={act.number}
         description={`${act.status} · version ${act.version}. Saving does not move equipment.`}
+        actions={
+          <Link href={`/admin/companies/${companyId}/acts/${actId}/print?auto=1`} target="_blank">
+            Печать
+          </Link>
+        }
       />
       <PageBody>
         <Panel title="Draft">
