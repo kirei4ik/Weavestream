@@ -43,10 +43,20 @@ export default async function CompanyAssetsPage({
   const searchTerms = parseSearchTerms(sp.q);
   const includeArchived = sp.archived === '1';
   const fieldFilters: Record<string, string> = {};
+  const presenceFilters: Record<string, 'empty' | 'filled'> = {};
   for (const [k, v] of Object.entries(sp)) {
-    if (!k.startsWith('field.')) continue;
-    if (typeof v === 'string') fieldFilters[k.slice('field.'.length)] = v;
+    if (typeof v !== 'string') continue;
+    if (k.startsWith('field.')) fieldFilters[k.slice('field.'.length)] = v;
+    if (k.startsWith('op.') && (v === 'empty' || v === 'filled')) {
+      presenceFilters[k.slice('op.'.length)] = v;
+    }
   }
+  const sort =
+    typeof sp.sort === 'string' && (sp.dir === 'asc' || sp.dir === 'desc')
+      ? { field: sp.sort, direction: sp.dir as 'asc' | 'desc' }
+      : null;
+  const columnSlugs =
+    typeof sp.columns === 'string' ? sp.columns.split(',').map((slug) => slug.trim()).filter(Boolean) : [];
 
   // A filter the API refuses (unknown field, wrong value type, too many
   // search terms) shows as a banner over an empty list. The table still
@@ -58,6 +68,9 @@ export default async function CompanyAssetsPage({
       q: searchTerms,
       includeArchived,
       fieldFilters,
+      presenceFilters,
+      sort: sort ?? undefined,
+      columnSlugs,
     }),
     // Passwords share the same global tag namespace as assets, so we load
     // them here too. The table surfaces matching credentials inline when
@@ -131,6 +144,10 @@ export default async function CompanyAssetsPage({
             includeArchived={includeArchived}
             fieldFilters={fieldFilters}
             canManage={manage}
+            viewerId={me.id}
+            presenceFilters={presenceFilters}
+            sort={sort}
+            columnSlugs={columnSlugs}
           />
         </Panel>
       </PageBody>

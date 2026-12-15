@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { parseFieldDateTime, problemMessage, safeExternalHref } from '@weavestream/shared';
+import { canShowInTable, FILTERABLE_FIELD_TYPES, parseFieldDateTime, problemMessage, safeExternalHref } from '@weavestream/shared';
 import type {
   AssetExportColumns,
   AssetSummary,
@@ -11,6 +11,15 @@ import type {
   LayoutFieldSummary,
   LayoutSummary,
 } from '@weavestream/shared';
+import {
+  assetColumnPrefsKey,
+  fieldSortable,
+  loadColumnPrefs,
+  saveColumnPrefs,
+  visibleColumnIds,
+  type AssetColumnPrefs,
+} from '../../lib/asset-column-prefs';
+import { AssetColumnsButton, AssetFiltersButton } from '../assets/asset-list-controls';
 import { vaultLinkLabel } from '../../lib/vault-link';
 import {
   FormattedCalendarDate,
@@ -69,6 +78,7 @@ export function LayoutAssetsTable({
   includeArchived,
   canManage,
   exportCompanyId,
+  serverList,
 }: {
   /** URL prefix for every outbound link (e.g. `/admin/companies/<id>`). */
   basePath: string;
@@ -83,6 +93,19 @@ export function LayoutAssetsTable({
    * portal shows no Export control.
    */
   exportCompanyId?: string;
+  /**
+   * Admin list: column prefs stay in this browser, and filters plus sort
+   * are applied by the API before pagination. The portal omits this and
+   * keeps sorting the loaded rows.
+   */
+  serverList?: {
+    viewerId: string;
+    companyId: string;
+    fieldFilters: Record<string, string>;
+    presenceFilters: Record<string, 'empty' | 'filled'>;
+    sort: { field: string; direction: 'asc' | 'desc' } | null;
+    columnSlugs: string[];
+  };
 }) {
   const router = useRouter();
   const timeZone = useTimezone();
@@ -92,14 +115,52 @@ export function LayoutAssetsTable({
   // The box only holds the term being typed; committed terms are pills.
   const [draft, setDraft] = useState('');
   const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const tabularFields = useMemo(
+    () => layout.fields.filter((field) => field.archivedAt == null && canShowInTable(field.fieldType)),
+    [layout.fields],
+  );
+  const columnAllowed = useMemo(
+    () => ['name', ...tabularFields.map((field) => `field:${field.slug}`), 'updated'],
+    [tabularFields],
+  );
+  const columnHiddenByDefault = useMemo(
+    () => tabularFields.filter((field) => !field.showInTable).map((field) => `field:${field.slug}`),
+    [tabularFields],
+  );
+  const prefsKey = serverList
+    ? assetColumnPrefsKey(serverList.viewerId, serverList.companyId, `layout:${layout.id}`)
+    : '';
+  const [columnPrefs, setColumnPrefs] = useState<AssetColumnPrefs>({
+    order: columnAllowed,
+    hidden: columnHiddenByDefault,
+    widths: {},
+  });
+  const [columnPrefsLoaded, setColumnPrefsLoaded] = useState(false);
+  useEffect(() => {
+    if (!prefsKey) return;
+    setColumnPrefs(loadColumnPrefs(window.localStorage, prefsKey, columnAllowed, ['name'], columnHiddenByDefault));
+    setColumnPrefsLoaded(true);
+  }, [prefsKey, columnAllowed, columnHiddenByDefault]);
+  useEffect(() => {
+    if (!prefsKey || !columnPrefsLoaded) return;
+    saveColumnPrefs(window.localStorage, prefsKey, columnPrefs);
+  }, [prefsKey, columnPrefsLoaded, columnPrefs]);
 
   const columns = useMemo(() => {
     const primary = layout.fields.find((f) => f.isPrimary);
-    const extras = layout.fields
-      .filter((f) => f.showInTable && !f.isPrimary)
-      .sort((a, b) => a.position - b.position);
+    if (!serverList) {
+      const extras = layout.fields
+        .filter((f) => f.showInTable && !f.isPrimary)
+        .sort((a, b) => a.position - b.position);
+      return { primary, extras };
+    }
+    const visible = new Set(visibleColumnIds(columnPrefs, columnAllowed, ['name']));
+    const extras = columnPrefs.order
+      .filter((id) => id.startsWith('field:') && visible.has(id))
+      .map((id) => tabularFields.find((field) => `field:${field.slug}` === id))
+      .filter((field): field is LayoutFieldSummary => Boolean(field));
     return { primary, extras };
-  }, [layout.fields]);
+  }, [layout.fields, serverList, columnPrefs, columnAllowed, tabularFields]);
 
   // TAGS field slugs on this layout. The filter is only meaningful when
   // the layout actually has at least one TAGS field, otherwise we don't
@@ -180,6 +241,15 @@ export function LayoutAssetsTable({
     const params = new URLSearchParams();
     for (const term of nextTerms) params.append('q', term);
     if (includeArchived) params.set('archived', '1');
+    if (serverList) {
+      for (const [key, value] of Object.entries(serverList.fieldFilters)) params.set(`field.${key}`, value);
+      for (const [key, value] of Object.entries(serverList.presenceFilters)) params.set(`op.${key}`, value);
+      if (serverList.sort) {
+        params.set('sort', serverList.sort.field);
+        params.set('dir', serverList.sort.direction);
+      }
+      if (serverList.columnSlugs.length > 0) params.set('columns', serverList.columnSlugs.join(','));
+    }
     for (const [k, v] of Object.entries(next)) {
       if (v == null || v === '') params.delete(k);
       else params.set(k, v);
@@ -192,6 +262,21 @@ export function LayoutAssetsTable({
       else router.push(href);
     });
   }
+
+  const extraColumnKey = serverList?.columnSlugs.join(',') ?? '';
+  useEffect(() => {
+    if (!serverList || !columnPrefsLoaded) return;
+    const visible = visibleColumnIds(columnPrefs, columnAllowed, ['name']);
+    const extras = visible
+      .filter((id) => id.startsWith('field:'))
+      .map((id) => id.slice('field:'.length))
+      .filter((slug) => tabularFields.some((field) => field.slug === slug && !field.showInTable))
+      .sort();
+    if (extras.join(',') === extraColumnKey) return;
+    pushParams({ columns: extras.length > 0 ? extras.join(',') : null });
+    // pushParams closes over the latest URL pieces; extraColumnKey stops the loop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [columnPrefsLoaded, columnPrefs, columnAllowed, tabularFields, extraColumnKey]);
 
   function commitSearch() {
     const next = withSearchTerm(terms, draft);
@@ -228,9 +313,24 @@ export function LayoutAssetsTable({
     ...(includeArchived
       ? [{ key: 'archived', label: 'incl. archived', onRemove: () => pushParams({ archived: null }) }]
       : []),
+    ...Object.entries(serverList?.fieldFilters ?? {}).map(([slug, value]) => ({
+      key: `field:${slug}`,
+      label: `${slug}: ${value}`,
+      onRemove: () => pushParams({ [`field.${slug}`]: null }),
+    })),
+    ...Object.entries(serverList?.presenceFilters ?? {}).map(([slug, op]) => ({
+      key: `op:${slug}`,
+      label: `${slug}: ${op === 'empty' ? 'empty' : 'filled'}`,
+      onRemove: () => pushParams({ [`op.${slug}`]: null }),
+    })),
   ];
 
-  if (rows.length === 0 && terms.length === 0 && !includeArchived) {
+  const serverFiltered =
+    !!serverList &&
+    (Object.keys(serverList.fieldFilters).length > 0 ||
+      Object.keys(serverList.presenceFilters).length > 0);
+
+  if (rows.length === 0 && terms.length === 0 && !includeArchived && !serverFiltered) {
     return (
       <div
         style={{
@@ -368,6 +468,43 @@ export function LayoutAssetsTable({
           {includeArchived ? 'Hide archived' : 'Show archived'}
         </button>
 
+        {serverList && (
+          <>
+            <AssetColumnsButton
+              choices={[
+                { id: 'name', label: 'Name', required: true },
+                ...tabularFields.map((field) => ({ id: `field:${field.slug}`, label: field.name })),
+                { id: 'updated', label: 'Updated' },
+              ]}
+              prefs={columnPrefs}
+              customized={columnPrefs.hidden.length > 0 || Object.keys(columnPrefs.widths).length > 0}
+              onChange={setColumnPrefs}
+              onReset={() =>
+                setColumnPrefs({ order: columnAllowed, hidden: columnHiddenByDefault, widths: {} })
+              }
+            />
+            <AssetFiltersButton
+              companyId={serverList.companyId}
+              fields={layout.fields.filter(
+                (field) =>
+                  field.archivedAt == null &&
+                  (field.fieldType === 'ASSET_REFERENCE' || FILTERABLE_FIELD_TYPES.has(field.fieldType)),
+              )}
+              active={serverFiltered}
+              onApply={(draft) => {
+                if (draft.op === 'eq') pushParams({ [`field.${draft.slug}`]: draft.value.trim(), [`op.${draft.slug}`]: null });
+                else pushParams({ [`op.${draft.slug}`]: draft.op, [`field.${draft.slug}`]: null });
+              }}
+              onClear={() => {
+                const next: Record<string, null> = {};
+                for (const slug of Object.keys(serverList.fieldFilters)) next[`field.${slug}`] = null;
+                for (const slug of Object.keys(serverList.presenceFilters)) next[`op.${slug}`] = null;
+                pushParams(next);
+              }}
+            />
+          </>
+        )}
+
         {exportCompanyId && (
           <LayoutExportMenu
             companyId={exportCompanyId}
@@ -375,6 +512,8 @@ export function LayoutAssetsTable({
             terms={terms}
             includeArchived={includeArchived}
             tagFilter={tagFilter}
+            fieldFilters={serverList?.fieldFilters}
+            presenceFilters={serverList?.presenceFilters}
             disabled={visibleRows.length === 0}
           />
         )}
@@ -418,8 +557,41 @@ export function LayoutAssetsTable({
           >
             <DataTable
               fillHeight
-              columns={layoutColumns({ layout, extras: columns.extras, basePath, timeZone })}
+              columns={layoutColumns({
+                layout,
+                extras: columns.extras,
+                basePath,
+                timeZone,
+                widths: serverList ? columnPrefs.widths : undefined,
+                serverSort: Boolean(serverList),
+                showUpdated:
+                  !serverList || visibleColumnIds(columnPrefs, columnAllowed, ['name']).includes('updated'),
+              })}
               rows={visibleRows}
+              sort={
+                serverList?.sort
+                  ? {
+                      columnId: serverList.sort.field === 'name' || serverList.sort.field === 'updated'
+                        ? serverList.sort.field
+                        : `field:${serverList.sort.field}`,
+                      direction: serverList.sort.direction,
+                    }
+                  : undefined
+              }
+              onSortChange={
+                serverList
+                  ? (next) => {
+                      if (!next) {
+                        pushParams({ sort: null, dir: null });
+                        return;
+                      }
+                      const field = next.columnId.startsWith('field:')
+                        ? next.columnId.slice('field:'.length)
+                        : next.columnId;
+                      pushParams({ sort: field, dir: next.direction });
+                    }
+                  : undefined
+              }
               renderMobileCard={(r) => (
                 <LayoutAssetMobileBody
                   row={r}
@@ -447,6 +619,8 @@ function LayoutExportMenu({
   terms,
   includeArchived,
   tagFilter,
+  fieldFilters,
+  presenceFilters,
   disabled,
 }: {
   companyId: string;
@@ -454,6 +628,8 @@ function LayoutExportMenu({
   terms: readonly string[];
   includeArchived: boolean;
   tagFilter: string | null;
+  fieldFilters?: Record<string, string>;
+  presenceFilters?: Record<string, 'empty' | 'filled'>;
   disabled: boolean;
 }) {
   const toast = useToast();
@@ -464,6 +640,8 @@ function LayoutExportMenu({
     for (const term of terms) params.append('q', term);
     if (includeArchived) params.set('includeArchived', 'true');
     if (tagFilter) params.set('tag', tagFilter);
+    for (const [slug, value] of Object.entries(fieldFilters ?? {})) params.set(`field.${slug}`, value);
+    for (const [slug, op] of Object.entries(presenceFilters ?? {})) params.set(`op.${slug}`, op);
     setExporting(true);
     try {
       const date = new Date().toISOString().slice(0, 10);
@@ -550,18 +728,25 @@ function layoutColumns({
   extras,
   basePath,
   timeZone,
+  widths,
+  serverSort = false,
+  showUpdated = true,
 }: {
   layout: LayoutSummary;
   extras: LayoutFieldSummary[];
   basePath: string;
   /** The viewer's zone, so DATETIME columns sort in the order they display. */
   timeZone: string;
+  widths?: Record<string, number>;
+  /** Header clicks report a server sort instead of reordering this page. */
+  serverSort?: boolean;
+  showUpdated?: boolean;
 }): DataColumn<AssetSummary>[] {
   const cols: DataColumn<AssetSummary>[] = [
     {
       id: 'name',
       header: 'Name',
-      width: 320,
+      width: widths?.name ?? 320,
       sortValue: (r) => r.name.toLowerCase(),
       render: (r) => (
         <span
@@ -593,9 +778,11 @@ function layoutColumns({
     cols.push({
       id: `field:${f.slug}`,
       header: f.name,
-      width: 240,
-      sortValue: (r) =>
-        fieldSortValue(f.fieldType, r.fieldValues[f.slug], r.references, timeZone),
+      width: widths?.[`field:${f.slug}`] ?? 240,
+      sortable: serverSort ? fieldSortable(f) : undefined,
+      sortValue: !serverSort || fieldSortable(f)
+        ? (r) => fieldSortValue(f.fieldType, r.fieldValues[f.slug], r.references, timeZone)
+        : undefined,
       render: (r) => (
         <FieldCell
           fieldType={f.fieldType}
@@ -606,10 +793,10 @@ function layoutColumns({
     });
   }
 
-  cols.push({
+  if (showUpdated) cols.push({
     id: 'updated',
     header: 'Updated',
-    width: 120,
+    width: widths?.updated ?? 120,
     align: 'right',
     mono: true,
     sortValue: (r) => new Date(r.updatedAt),
