@@ -9,25 +9,40 @@ import React from 'react';
  * The number is always the registry's verified code: the caller refuses to
  * render a label without one. No personal data, IP or secret is placed here.
  */
+export type LabelVariant = 'full' | 'short' | 'code';
+
+/** «Полный», «краткий» (код и тип) или «только код». По умолчанию полный. */
+export const LABEL_VARIANTS: readonly { id: LabelVariant; label: string }[] = [
+  { id: 'full', label: 'Полная' },
+  { id: 'short', label: 'Краткая' },
+  { id: 'code', label: 'Только код' },
+];
+
+export function parseLabelVariant(raw: unknown): LabelVariant {
+  return raw === 'short' || raw === 'code' ? raw : 'full';
+}
+
 export function EquipmentLabel({
   code,
   layoutName,
   modelLine,
   qr,
   qrValue,
+  variant = 'full',
 }: {
   code: string;
   layoutName: string;
   modelLine: string;
   qr: { size: number; path: string };
   qrValue: string;
+  variant?: LabelVariant;
 }) {
   return (
     <section className="label-sheet" aria-label={`Наклейка ${code}`}>
       <div className="label-text">
-        <div className="label-code">{code}</div>
-        <div className="label-type">{layoutName}</div>
-        {modelLine && <div className="label-model">{modelLine}</div>}
+        <div className={variant === 'code' ? 'label-code label-code-only' : 'label-code'}>{code}</div>
+        {variant !== 'code' && <div className="label-type">{layoutName}</div>}
+        {variant === 'full' && modelLine && <div className="label-model">{modelLine}</div>}
       </div>
       <div className="label-qr">
         <svg viewBox={`0 0 ${qr.size} ${qr.size}`} role="img" aria-label={`QR ${qrValue}`} shapeRendering="crispEdges">
@@ -100,6 +115,7 @@ export const LABEL_PRINT_CSS = `
   }
   .label-text { flex: 1 1 auto; min-width: 0; }
   .label-code { font-size: 12pt; font-weight: 700; letter-spacing: .02em; word-break: break-all; }
+  .label-code-only { font-size: 15pt; }
   .label-type { font-size: 8pt; text-transform: uppercase; letter-spacing: .06em; color: #333; margin-top: 1mm; }
   .label-model { font-size: 8pt; color: #111; margin-top: 1mm; overflow-wrap: anywhere; hyphens: auto; }
   .label-qr { flex: 0 0 auto; width: 22mm; height: 22mm; }

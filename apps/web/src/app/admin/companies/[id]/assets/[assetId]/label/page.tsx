@@ -12,7 +12,7 @@ import {
 } from '../../../../../../../lib/api-config';
 import { lookupAssetCodes, normalizeEquipmentCode } from '../../../../../../../lib/equipment-registry-client';
 import { qrSvgPath } from '../../../../../../../lib/qr-svg';
-import { EquipmentLabel, LABEL_PRINT_CSS } from '../../../../../../../components/assets/equipment-label';
+import { EquipmentLabel, LABEL_PRINT_CSS, LABEL_VARIANTS, parseLabelVariant } from '../../../../../../../components/assets/equipment-label';
 import { LabelPrintButton } from './print-button';
 
 export const dynamic = 'force-dynamic';
@@ -32,7 +32,7 @@ const EQUIPMENT_LAYOUT_SLUGS = new Set(['computer', 'office', 'peripheral', 'ser
 
 type PageProps = {
   params: Promise<{ id: string; assetId: string }>;
-  searchParams: Promise<{ auto?: string }>;
+  searchParams: Promise<{ auto?: string; variant?: string }>;
 };
 
 function problemText(value: unknown): string | null {
@@ -62,7 +62,8 @@ function LabelUnavailable({ companyId, assetId, reason }: { companyId: string; a
 
 export default async function EquipmentLabelPage({ params, searchParams }: PageProps) {
   const { id: companyId, assetId } = await params;
-  const { auto } = await searchParams;
+  const { auto, variant: variantParam } = await searchParams;
+  const variant = parseLabelVariant(variantParam);
 
   // Session and asset access are checked before anything else: `getAsset`
   // calls the API with this session's cookie, so a revoked operator gets the
@@ -132,6 +133,18 @@ export default async function EquipmentLabelPage({ params, searchParams }: PageP
       <div className="label-toolbar no-print">
         <LabelPrintButton auto={auto === '1'} />
         <Link href={`/admin/companies/${companyId}/assets/${assetId}`}>К карточке</Link>
+        <span className="label-variants no-print">
+          Состав:{' '}
+          {LABEL_VARIANTS.map((option) => (
+            <Link
+              key={option.id}
+              href={`/admin/companies/${companyId}/assets/${assetId}/label?auto=1${option.id === variant ? '' : `&variant=${option.id}`}`}
+              style={{ fontWeight: option.id === variant ? 700 : 400, marginRight: 8 }}
+            >
+              {option.label}
+            </Link>
+          ))}
+        </span>
         <span className="label-hint">Предпросмотр совпадает с печатью. Личные данные на наклейку не выводятся.</span>
       </div>
       <EquipmentLabel
@@ -140,6 +153,7 @@ export default async function EquipmentLabelPage({ params, searchParams }: PageP
         modelLine={modelLine}
         qr={qr}
         qrValue={qrValue}
+        variant={variant}
       />
     </main>
   );

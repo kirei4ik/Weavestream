@@ -12,7 +12,7 @@ import {
 } from '../../../../../../lib/api-config';
 import { lookupAssetCodes, normalizeEquipmentCode } from '../../../../../../lib/equipment-registry-client';
 import { qrSvgPath } from '../../../../../../lib/qr-svg';
-import { A4_SHEET, assertSheetFits, EquipmentLabel, LABEL_PRINT_CSS } from '../../../../../../components/assets/equipment-label';
+import { A4_SHEET, assertSheetFits, EquipmentLabel, LABEL_PRINT_CSS, LABEL_VARIANTS, parseLabelVariant } from '../../../../../../components/assets/equipment-label';
 import { LabelPrintButton } from '../[assetId]/label/print-button';
 
 export const dynamic = 'force-dynamic';
@@ -27,7 +27,7 @@ const MAX_LABELS = 200;
 
 type PageProps = {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ ids?: string; auto?: string; sheet?: string }>;
+  searchParams: Promise<{ ids?: string; auto?: string; sheet?: string; variant?: string }>;
 };
 
 /**
@@ -41,7 +41,8 @@ type PageProps = {
  */
 export default async function BulkLabelsPage({ params, searchParams }: PageProps) {
   const { id: companyId } = await params;
-  const { ids: idsParam, auto, sheet } = await searchParams;
+  const { ids: idsParam, auto, sheet, variant: variantParam } = await searchParams;
+  const variant = parseLabelVariant(variantParam);
   // `sheet=a4` lays the same stickers out on A4 self-adhesive sheets (task 04);
   // the default stays one sticker per printed page (task 02).
   const useSheet = sheet === 'a4';
@@ -124,6 +125,18 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
       <div className="label-toolbar no-print">
         <LabelPrintButton auto={auto === '1'} disabled={printable.length === 0} />
         <Link href={`/admin/companies/${companyId}/assets`}>К списку</Link>
+        <span className="label-variants no-print">
+          Состав:{' '}
+          {LABEL_VARIANTS.map((option) => (
+            <Link
+              key={option.id}
+              href={`/admin/companies/${companyId}/assets/labels?ids=${encodeURIComponent(idsParam ?? '')}${useSheet ? '&sheet=a4' : ''}${option.id === variant ? '' : `&variant=${option.id}`}`}
+              style={{ fontWeight: option.id === variant ? 700 : 400, marginRight: 8 }}
+            >
+              {option.label}
+            </Link>
+          ))}
+        </span>
         <span className="label-hint">
           Наклеек к печати: {printable.length} из {ids.length} выбранных.
           {useSheet
@@ -163,6 +176,7 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
                       modelLine={label.modelLine}
                       qr={qrSvgPath(label.qrValue)}
                       qrValue={label.qrValue}
+                      variant={variant}
                     />
                   ))}
               </div>
@@ -177,6 +191,7 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
               modelLine={label.modelLine}
               qr={qrSvgPath(label.qrValue)}
               qrValue={label.qrValue}
+              variant={variant}
             />
           ))
         )
