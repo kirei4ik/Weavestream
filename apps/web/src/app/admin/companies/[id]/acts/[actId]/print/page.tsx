@@ -26,6 +26,7 @@ const PRINT_CSS = `
   .act-print thead { display: table-header-group; }
   .act-print tr { break-inside: avoid; }
   .act-print .num { width: 10mm; text-align: center; }
+  .act-print .ver { width: 26mm; text-align: center; white-space: nowrap; }
   .act-print .signatures { display: grid; grid-template-columns: 1fr 1fr; gap: 10mm; font-size: 9.5pt; margin-top: 8mm; }
   .act-print .sign-line { border-bottom: 1px solid #111; height: 10mm; margin-bottom: 1mm; }
   .act-print .footnote { font-size: 8pt; color: #666; margin-top: 6mm; }
@@ -95,7 +96,7 @@ export default async function ActPrintPage({
             <th className="num">№</th>
             <th>Наименование</th>
             <th>Тип</th>
-            <th className="num">Версия на момент подбора</th>
+            <th className="ver">Версия</th>
           </tr>
         </thead>
         <tbody>
@@ -104,7 +105,7 @@ export default async function ActPrintPage({
               <td className="num">{item.position}</td>
               <td>{item.assetName}</td>
               <td>{item.layoutName}</td>
-              <td className="num">{item.expectedVersion}</td>
+              <td className="ver">{item.expectedVersion}</td>
             </tr>
           ))}
         </tbody>
