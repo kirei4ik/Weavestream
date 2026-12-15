@@ -79,6 +79,7 @@ import {
   movementMutationBlock,
   systemFieldSlug,
 } from './movement-rules.js';
+import { orderedAssetIds, sortKindForField, type AssetSortKind } from './asset-list-order.js';
 
 export interface AuditMeta {
   ip: string;
@@ -448,6 +449,12 @@ export interface AssetListOptions {
   includeArchived?: boolean;
   /** Raw `field.<slug>=<value>` filters, parsed from `req.query`. */
   fieldFilters?: Record<string, string>;
+  /** `op.<slug>=empty|filled` for linked-asset fields. */
+  presenceFilters?: Record<string, 'empty' | 'filled'>;
+  /** One column. Absent keeps the default archived/name/id order. */
+  sort?: { field: string; direction: 'asc' | 'desc' };
+  /** Tabular slugs to load in addition to the table's default columns. */
+  columnSlugs?: string[];
   limit?: number;
   cursor?: string;
 }
@@ -554,6 +561,8 @@ export interface AssetExportOptions {
   /** Tag-table id; applied in memory after the row cap (see `exportCsv`). */
   tagId?: string;
   columns: AssetExportColumns;
+  fieldFilters?: Record<string, string>;
+  presenceFilters?: Record<string, 'empty' | 'filled'>;
 }
 
 /**
@@ -772,48 +781,40 @@ export class AssetsService {
   ): Promise<{ items: SerializedAsset[]; nextCursor: string | null }> {
     const limit = Math.min(Math.max(options.limit ?? 50, 1), 200);
     const where = await this.buildListWhere(actor, companyId, options);
+    const extraSlugs = [...(options.columnSlugs ?? [])];
+    if (options.sort && options.sort.field !== 'name' && options.sort.field !== 'updated' && options.sort.field !== 'layout') {
+      extraSlugs.push(options.sort.field);
+    }
+    const include = this.listInclude(actor.role, extraSlugs);
 
-    const items = await this.prisma.asset.findMany({
-      where,
-      // `id` is the unique tie-breaker Prisma cursor pagination needs:
-      // without it, duplicate names (integration-synced hardware,
-      // `Untitled <Layout>` rows) make the cursor row's position
-      // ambiguous and pages skip or repeat rows. Accepted limitation:
-      // `name` is mutable, so renaming the cursor row *between* pages can
-      // still skip/duplicate its neighbours — inherent to cursoring over a
-      // user-visible alphabetical order; a refresh self-heals. Do not
-      // claim (or test) stability under concurrent renames.
-      orderBy: [{ archivedAt: 'asc' }, { name: 'asc' }, { id: 'asc' }],
-      take: limit + 1,
-      ...(options.cursor ? { cursor: { id: options.cursor }, skip: 1 } : {}),
-      include: {
-        assetLayout: { include: { fields: { orderBy: { position: 'asc' } } } },
-        // List projection (Phase 4): rows used to carry EVERY field
-        // value — the heaviest list in the app. List consumers need
-        // only what they render: desktop tables show showInTable
-        // columns + the primary name cell, mobile cards show
-        // `isPrimary || showInTable` (card-fields.ts), and the admin
-        // table's tag-filter chips walk TAGS values regardless of
-        // showInTable — the TAGS clause is load-bearing, dropping it
-        // silently breaks tag filtering. RICH_TEXT/FILE (the heavy
-        // types) drop automatically: `showInTable` is schema-banned
-        // for them. Detail (`getById`) still loads everything.
-        fieldValues: {
-          where: {
-            assetField: {
-              archivedAt: null,
-              OR: [
-                { isPrimary: true },
-                { showInTable: true },
-                { fieldType: 'TAGS' },
-              ],
-            },
-          },
-        },
-      },
-    });
-    const hasMore = items.length > limit;
-    const slice = hasMore ? items.slice(0, limit) : items;
+    const loaded = options.sort
+      ? await this.findSortedPage(
+          actor,
+          companyId,
+          where,
+          options.sort,
+          options.layoutId,
+          options.cursor,
+          limit,
+          include,
+        )
+      : await this.prisma.asset.findMany({
+          where,
+          // `id` is the unique tie-breaker Prisma cursor pagination needs:
+          // without it, duplicate names (integration-synced hardware,
+          // `Untitled <Layout>` rows) make the cursor row's position
+          // ambiguous and pages skip or repeat rows. Accepted limitation:
+          // `name` is mutable, so renaming the cursor row *between* pages can
+          // still skip/duplicate its neighbours — inherent to cursoring over a
+          // user-visible alphabetical order; a refresh self-heals. Do not
+          // claim (or test) stability under concurrent renames.
+          orderBy: [{ archivedAt: 'asc' }, { name: 'asc' }, { id: 'asc' }],
+          take: limit + 1,
+          ...(options.cursor ? { cursor: { id: options.cursor }, skip: 1 } : {}),
+          include,
+        });
+    const hasMore = loaded.length > limit;
+    const slice = hasMore ? loaded.slice(0, limit) : loaded;
 
     const serialized = slice.map((a) =>
       this.serialize(a, a.assetLayout, a.fieldValues, actor.role),
@@ -833,13 +834,144 @@ export class AssetsService {
   }
 
   /**
+   * List projection. Default columns stay primary, showInTable and tags.
+   * `extraSlugs` adds other tabular fields the viewer chose. Rich text and
+   * files stay out. A client never loads a hidden extra field.
+   */
+  private listInclude(role: UserRole, extraSlugs: string[]) {
+    const tabular = [...new Set(extraSlugs)].filter(
+      (slug) => slug !== 'name' && slug !== 'updated' && slug !== 'layout',
+    );
+    return {
+      assetLayout: { include: { fields: { orderBy: { position: 'asc' as const } } } },
+      fieldValues: {
+        where: {
+          assetField: {
+            archivedAt: null,
+            OR: [
+              { isPrimary: true },
+              { showInTable: true },
+              { fieldType: 'TAGS' as const },
+              ...(tabular.length > 0
+                ? [
+                    {
+                      slug: { in: tabular },
+                      fieldType: { notIn: ['RICH_TEXT', 'FILE'] as FieldType[] },
+                      ...(role === 'CLIENT_USER' ? { visibleToClients: true } : {}),
+                    },
+                  ]
+                : []),
+            ],
+          },
+        },
+      },
+    };
+  }
+
+  /**
+   * One sorted page. Filters already live in `where`; this only orders that
+   * set and cuts it. The cursor must be a row of the filtered set.
+   */
+  private async findSortedPage(
+    actor: AuthedUser,
+    companyId: string,
+    where: Prisma.AssetWhereInput,
+    sort: { field: string; direction: 'asc' | 'desc' },
+    layoutId: string | undefined,
+    cursor: string | undefined,
+    limit: number,
+    include: ReturnType<AssetsService['listInclude']>,
+  ) {
+    const resolved = await this.resolveSort(
+      layoutId,
+      sort,
+      actor.role === 'CLIENT_USER',
+    );
+    const matched = await this.prisma.asset.findMany({ where, select: { id: true } });
+    const ids = matched.map((row) => row.id);
+    if (cursor && (!UUID_RE.test(cursor) || !ids.includes(cursor))) {
+      throw new BadRequestException({
+        error: 'InvalidCursor',
+        message: 'The page cursor is not in this list.',
+      });
+    }
+    const pageIds = await orderedAssetIds(
+      (query) => this.prisma.$queryRaw(query),
+      {
+        ids,
+        kind: resolved.kind,
+        fieldIds: resolved.fieldIds,
+        direction: sort.direction,
+        cursor: cursor ?? null,
+        take: limit + 1,
+      },
+    );
+    if (pageIds.length === 0) return [];
+    const items = await this.prisma.asset.findMany({
+      where: { companyId, id: { in: pageIds } },
+      include,
+    });
+    const byId = new Map(items.map((row) => [row.id, row]));
+    return pageIds.flatMap((id) => {
+      const row = byId.get(id);
+      return row ? [row] : [];
+    });
+  }
+
+  private async resolveSort(
+    layoutId: string | undefined,
+    sort: { field: string; direction: 'asc' | 'desc' },
+    clientVisibleOnly: boolean,
+  ): Promise<{ kind: AssetSortKind; fieldIds: string[] }> {
+    if (sort.field === 'name' || sort.field === 'updated' || sort.field === 'layout') {
+      return { kind: sort.field, fieldIds: [] };
+    }
+    const fields = await this.prisma.assetField.findMany({
+      where: {
+        ...(layoutId ? { assetLayoutId: layoutId } : {}),
+        slug: sort.field,
+        archivedAt: null,
+        ...(clientVisibleOnly ? { visibleToClients: true } : {}),
+      },
+    });
+    if (fields.length === 0) {
+      throw new BadRequestException({
+        error: 'UnknownSortField',
+        slug: sort.field,
+        message: layoutId
+          ? `No field "${sort.field}" exists on the selected layout.`
+          : `No field "${sort.field}" exists on any layout.`,
+      });
+    }
+    const kinds = fields.map((field) =>
+      sortKindForField(
+        field.fieldType,
+        Boolean((field.options as { multiple?: boolean } | null)?.multiple),
+      ),
+    );
+    const distinct = new Set(kinds);
+    if (kinds.some((kind) => kind == null) || distinct.size !== 1) {
+      throw new BadRequestException({
+        error: kinds.every((kind) => kind != null) ? 'AmbiguousSortField' : 'UnsortableField',
+        slug: sort.field,
+        fieldType: fields[0]!.fieldType,
+        message: `Field "${sort.field}" cannot be sorted.`,
+      });
+    }
+    return { kind: kinds[0]!, fieldIds: fields.map((field) => field.id) };
+  }
+
+  /**
    * The `WHERE` shared by `list` and `exportCsv`: tenant scope, archive
    * toggle, layout, stacked search terms, and `field.<slug>=` filters.
    */
   private async buildListWhere(
     actor: AuthedUser,
     companyId: string,
-    options: Pick<AssetListOptions, 'layoutId' | 'q' | 'includeArchived' | 'fieldFilters'>,
+    options: Pick<
+      AssetListOptions,
+      'layoutId' | 'q' | 'includeArchived' | 'fieldFilters' | 'presenceFilters'
+    >,
   ): Promise<Prisma.AssetWhereInput> {
     const where: Prisma.AssetWhereInput = { companyId };
     if (!(await actorCanReadMovements(this.prisma, actor, companyId))) {
@@ -875,7 +1007,9 @@ export class AssetsService {
         companyId,
         options.layoutId,
         options.fieldFilters ?? {},
+        options.presenceFilters ?? {},
         actor.role === 'CLIENT_USER',
+        await actorCanReadMovements(this.prisma, actor, companyId),
       )),
     ];
 
@@ -922,6 +1056,8 @@ export class AssetsService {
       layoutId: layout.id,
       q: options.q,
       includeArchived: options.includeArchived,
+      fieldFilters: options.fieldFilters,
+      presenceFilters: options.presenceFilters,
     });
     const fieldIds = fieldColumns.map((f) => f.id);
     const rows: Array<Asset & { fieldValues: AssetFieldValue[] }> = [];
@@ -4089,9 +4225,11 @@ export class AssetsService {
     companyId: string,
     layoutId: string | undefined,
     fieldFilters: Record<string, string>,
+    presenceFilters: Record<string, 'empty' | 'filled'>,
     clientVisibleOnly: boolean,
+    canReadMovements: boolean,
   ): Promise<Prisma.AssetWhereInput[]> {
-    const slugs = Object.keys(fieldFilters);
+    const slugs = [...new Set([...Object.keys(fieldFilters), ...Object.keys(presenceFilters)])];
     if (slugs.length === 0) return [];
 
     const fieldRows = await this.prisma.assetField.findMany({
@@ -4105,7 +4243,6 @@ export class AssetsService {
 
     const clauses: Prisma.AssetWhereInput[] = [];
     for (const slug of slugs) {
-      const raw = fieldFilters[slug]!;
       const fields = fieldRows.filter((f) => f.slug === slug);
       if (fields.length === 0) {
         throw new BadRequestException({
@@ -4116,7 +4253,27 @@ export class AssetsService {
             : `No field "${slug}" exists on any layout.`,
         });
       }
-      const filterable = fields.filter((f) => FILTERABLE_FIELD_TYPES.has(f.fieldType));
+      const presence = presenceFilters[slug];
+      if (presence) {
+        if (!fields.every((f) => f.fieldType === 'ASSET_REFERENCE')) {
+          throw new BadRequestException({
+            error: 'UnfilterableField',
+            slug,
+            fieldType: fields[0]!.fieldType,
+            message: `Field "${slug}" does not support empty or filled.`,
+          });
+        }
+        clauses.push(
+          await this.referencePresenceClause(companyId, fields.map((f) => f.id), presence),
+        );
+        continue;
+      }
+
+      const raw = fieldFilters[slug]!;
+      const references = fields.filter((f) => f.fieldType === 'ASSET_REFERENCE');
+      const filterable = fields.filter(
+        (f) => f.fieldType === 'ASSET_REFERENCE' || FILTERABLE_FIELD_TYPES.has(f.fieldType),
+      );
       if (filterable.length === 0) {
         throw new BadRequestException({
           error: 'UnfilterableField',
@@ -4124,6 +4281,15 @@ export class AssetsService {
           fieldType: fields[0]!.fieldType,
           message: `Field "${slug}" (${fields[0]!.fieldType}) is not filterable.`,
         });
+      }
+      // A linked id the caller cannot see matches nothing and names nothing.
+      // That includes another company and a movement hidden from this actor.
+      if (references.length > 0 && UUID_RE.test(raw.trim())) {
+        const visible = await this.referenceTargetVisible(companyId, raw.trim(), canReadMovements);
+        if (!visible) {
+          clauses.push({ id: { in: [] } });
+          continue;
+        }
       }
 
       // A value that is not valid for one field's type (`abc` for a
@@ -4151,8 +4317,64 @@ export class AssetsService {
     return clauses;
   }
 
+  /** Assets whose linked field is non-empty, or everyone else when `empty`. */
+  private async referencePresenceClause(
+    companyId: string,
+    fieldIds: string[],
+    presence: 'empty' | 'filled',
+  ): Promise<Prisma.AssetWhereInput> {
+    const rows = await this.prisma.$queryRaw<Array<{ asset_id: string }>>(Prisma.sql`
+      SELECT DISTINCT asset_id FROM asset_field_values
+      WHERE company_id = ${companyId}::uuid
+        AND asset_field_id = ANY(${fieldIds}::uuid[])
+        AND (
+          (jsonb_typeof(value) = 'array' AND jsonb_array_length(value) > 0)
+          OR (jsonb_typeof(value) = 'string' AND length(trim(value #>> '{}')) > 0)
+        )
+    `);
+    const filled = rows.map((row) => row.asset_id);
+    return presence === 'filled' ? { id: { in: filled } } : { NOT: { id: { in: filled } } };
+  }
+
+  /**
+   * True when `targetId` is an asset in this company that this actor may
+   * know about. A miss is silent: the filter then matches no rows.
+   */
+  private async referenceTargetVisible(
+    companyId: string,
+    targetId: string,
+    canReadMovements: boolean,
+  ): Promise<boolean> {
+    const rows = await this.prisma.$queryRaw<Array<{ slug: string }>>(Prisma.sql`
+      SELECT l.slug
+      FROM assets a
+      JOIN asset_layouts l ON l.id = a.asset_layout_id
+      WHERE a.company_id = ${companyId}::uuid AND a.id = ${targetId}::uuid
+    `);
+    const slug = rows[0]?.slug;
+    if (!slug) return false;
+    if (slug === MOVEMENT_LAYOUT_SLUG && !canReadMovements) return false;
+    return true;
+  }
+
   /** SQL predicate on `asset_field_values` for one field and one filter value. */
   private fieldFilterCondition(field: AssetField, raw: string): Prisma.Sql {
+    if (field.fieldType === 'ASSET_REFERENCE') {
+      const id = raw.trim().toLowerCase();
+      if (!UUID_RE.test(id)) {
+        throw new BadRequestException({
+          error: 'InvalidFilterValue',
+          fieldType: 'ASSET_REFERENCE',
+          message: 'Pick a linked record.',
+        });
+      }
+      return Prisma.sql`(asset_field_id = ${field.id}::uuid AND (
+        (jsonb_typeof(value) = 'array' AND EXISTS (
+          SELECT 1 FROM jsonb_array_elements_text(value) AS elem WHERE lower(elem) = ${id}
+        ))
+        OR (jsonb_typeof(value) = 'string' AND lower(value #>> '{}') = ${id})
+      ))`;
+    }
     if (field.fieldType === 'NUMBER' || field.fieldType === 'BOOLEAN') {
       const parsed = this.coerceFilterValue(field.fieldType, raw);
       return Prisma.sql`(asset_field_id = ${field.id}::uuid AND value = ${JSON.stringify(parsed)}::jsonb)`;
