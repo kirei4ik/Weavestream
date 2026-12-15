@@ -201,6 +201,7 @@ export const actSchema = z
     version: z.number().int(),
     status: z.enum(['draft', 'posted', 'cancelled']),
     postedById: z.guid().nullable(),
+    postedByName: z.string().nullable(),
     postedAt: z.string().datetime({ offset: true }).nullable(),
     items: z.array(actItemSchema),
   })

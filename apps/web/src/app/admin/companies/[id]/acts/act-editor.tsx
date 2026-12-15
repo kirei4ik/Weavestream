@@ -30,13 +30,18 @@ export function ActEditor({
   companyId,
   layouts,
   act,
+  canPost = false,
 }: {
   companyId: string;
   layouts: LayoutOption[];
   act?: ActView;
+  /** Server already checked company.manage (or super admin) plus asset.write. */
+  canPost?: boolean;
 }) {
   const router = useRouter();
-  const locked = act !== undefined && act.status !== 'draft';
+  const [posted, setPosted] = useState<ActView | null>(act?.status === 'posted' ? act : null);
+  const shown = posted ?? act;
+  const locked = shown !== undefined && shown.status !== 'draft';
   const [number, setNumber] = useState(act?.number ?? '');
   const [eventAt, setEventAt] = useState(toLocalInput(act?.eventAt));
   const [kind, setKind] = useState(act?.kind ?? 'v2');
@@ -108,6 +113,29 @@ export function ActEditor({
     router.refresh();
   }
 
+  async function postAct() {
+    if (!act) return;
+    setPending(true);
+    setError(null);
+    const res = await apiFetch<ActView>(`/companies/${companyId}/acts/${act.id}/post`, { method: 'POST' });
+    setPending(false);
+    if (!res.ok || !res.data) {
+      setError(problemMessage(res.problem) ?? `Post failed (${res.status}).`);
+      return;
+    }
+    setPosted(res.data);
+    setVersion(res.data.version);
+    setLines(res.data.items.map((item) => ({
+      assetId: item.assetId,
+      label: item.assetName,
+      layoutSlug: item.layoutSlug,
+      position: item.position,
+      expectedVersion: item.expectedVersion,
+      movementId: item.movementId,
+    })));
+    router.refresh();
+  }
+
   function addLine(row: { id: string; name: string }, slug: string) {
     if (lines.some((line) => line.assetId === row.id)) {
       setError('That equipment is already on the act.');
@@ -126,8 +154,23 @@ export function ActEditor({
     ]);
   }
 
+  const result = shown?.status === 'posted' ? shown : null;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {result && (
+        <div>
+          <div style={{ fontSize: 13 }}>
+            Posted {result.postedAt?.slice(0, 16).replace('T', ' ')} by {result.postedByName ?? result.postedById}.
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 8 }}>
+            {result.items.map((item) => item.movementId ? (
+              <a key={item.id} href={`/admin/companies/${companyId}/assets/${item.movementId}`}>
+                Line {item.position}: {item.assetName}
+              </a>
+            ) : null)}
+          </div>
+        </div>
+      )}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
         <Field label="Number" htmlFor="act-number">
           <Input id="act-number" value={number} disabled={locked} onChange={(e) => setNumber(e.target.value)} />
@@ -179,10 +222,15 @@ export function ActEditor({
       </div>
       {error && <div role="alert" style={{ color: 'var(--danger)', fontSize: 13 }}>{error}</div>}
       {!locked && (
-        <div>
+        <div style={{ display: 'flex', gap: 8 }}>
           <Btn kind="primary" disabled={pending || number.trim() === '' || eventAt === ''} onClick={() => void save()}>
             {pending ? 'Saving…' : 'Save draft'}
           </Btn>
+          {act && canPost && (
+            <Btn kind="outline" disabled={pending || lines.length === 0} onClick={() => void postAct()}>
+              {pending ? 'Posting…' : 'Post act'}
+            </Btn>
+          )}
         </div>
       )}
     </div>

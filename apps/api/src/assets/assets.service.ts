@@ -1224,7 +1224,27 @@ export class AssetsService {
     input: CreateAssetInput,
     meta: AuditMeta,
   ): Promise<SerializedAsset> {
-    const layout = await this.loadLayout(input.assetLayoutId);
+    const { asset, audit } = await this.prisma.$transaction((tx) =>
+      this.createInTransaction(tx, actor, companyId, input, meta),
+    );
+    this.audit.dispatch(audit);
+    return this.get(actor, companyId, asset.id);
+  }
+
+  /**
+   * Validate and create an asset inside the caller's transaction.
+   * The audit row commits with the asset; the caller passes it to
+   * `audit.dispatch` after commit. Act posting uses this so the new
+   * movement and the equipment update share one transaction.
+   */
+  async createInTransaction(
+    tx: Prisma.TransactionClient,
+    actor: AuthedUser,
+    companyId: string,
+    input: CreateAssetInput,
+    meta: AuditMeta,
+  ): Promise<{ asset: Asset; audit: PersistedAuditEntry }> {
+    const layout = await this.loadLayout(input.assetLayoutId, tx);
     if (layout.archivedAt)
       throw new BadRequestException('Cannot create assets on an archived layout');
     const systemSlug = systemFieldSlug(input.fieldValues) ?? equipmentPointerSlug(input.fieldValues);
@@ -1233,20 +1253,16 @@ export class AssetsService {
     }
 
     const validated = this.validateValues(layout, input.fieldValues, actor.role, 'write');
-    await this.assertUniqueValues(layout, companyId, validated, null);
+    await this.assertUniqueValues(layout, companyId, validated, null, tx);
 
     const primaryField = layout.fields.find((f) => f.isPrimary && f.archivedAt === null);
     const name = input.name?.trim() || this.derivePrimaryName(layout, primaryField, validated);
 
     if (input.externalId) {
-      await this.assertExternalIdFree(companyId, input.externalId, input.externalSource ?? null, null);
+      await this.assertExternalIdFree(companyId, input.externalId, input.externalSource ?? null, null, tx);
     }
 
-    const { asset, audit } = await this.prisma.$transaction((tx) =>
-      this.createWithin(tx, actor, companyId, input, meta, layout, validated, name),
-    );
-    this.audit.dispatch(audit);
-    return this.get(actor, companyId, asset.id);
+    return this.createWithin(tx, actor, companyId, input, meta, layout, validated, name);
   }
 
   /**

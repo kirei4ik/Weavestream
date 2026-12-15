@@ -85,7 +85,28 @@ export class MovementPostingService {
       );
     }
 
-    const outcome = await this.prisma.$transaction(async (tx) => {
+    const outcome = await this.prisma.$transaction((tx) =>
+      this.postDraftInTransaction(tx, actor, companyId, movementId, meta, actItemId),
+    );
+
+    for (const entry of outcome.audits) this.audit.dispatch(entry);
+    return this.assets.get(actor, companyId, movementId);
+  }
+
+  /**
+   * Apply one draft inside the caller's transaction. Act posting creates
+   * the draft in that same transaction, then calls this so the equipment
+   * write, the posted flag, the act-line link and the audit commit together.
+   * A repeat of an already posted row returns no new audit.
+   */
+  async postDraftInTransaction(
+    tx: Prisma.TransactionClient,
+    actor: AuthedUser,
+    companyId: string,
+    movementId: string,
+    meta: AuditMeta,
+    actItemId?: string,
+  ): Promise<{ audits: PersistedAuditEntry[] }> {
       if (!(await lockAndSnapshotAsset(tx, companyId, movementId))) {
         throw new NotFoundException();
       }
@@ -246,11 +267,7 @@ export class MovementPostingService {
           },
         }),
       );
-      return { audits };
-    });
-
-    for (const entry of outcome.audits) this.audit.dispatch(entry);
-    return this.assets.get(actor, companyId, movementId);
+    return { audits };
   }
 
   /**

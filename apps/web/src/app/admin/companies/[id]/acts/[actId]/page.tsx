@@ -12,7 +12,7 @@ import { PageBody, PageHeader } from '../../../../../../components/shell/page-he
 import { Panel } from '../../../../../../components/ui';
 import { buildTerm } from '../../../../../../lib/term';
 import { companyCrumbs } from '../../../../../../lib/company-crumbs';
-import { ACT_EQUIPMENT_SLUGS, ACT_PARTY_SLUG } from '@weavestream/shared';
+import { ACT_EQUIPMENT_SLUGS, ACT_PARTY_SLUG, hasCapability } from '@weavestream/shared';
 import { ActEditor } from '../act-editor';
 
 export const metadata: Metadata = { title: 'Act' };
@@ -40,7 +40,9 @@ export default async function ActDetailPage({
       <PageHeader
         crumbs={companyCrumbs(term, company, { label: 'Acts', href: `/admin/companies/${companyId}/acts` })}
         title={act.number}
-        description={`${act.status} · version ${act.version}. Saving does not move equipment.`}
+        description={act.status === 'posted'
+          ? `Posted ${act.postedAt?.slice(0, 16).replace('T', ' ') ?? ''} by ${act.postedByName ?? 'unknown'}.`
+          : `${act.status} · version ${act.version}. Saving does not move equipment.`}
         actions={
           <Link href={`/admin/companies/${companyId}/acts/${actId}/print?auto=1`} target="_blank">
             Печать
@@ -48,8 +50,8 @@ export default async function ActDetailPage({
         }
       />
       <PageBody>
-        <Panel title="Draft">
-          <ActEditor companyId={companyId} layouts={layouts} act={act} />
+        <Panel title={act.status === 'posted' ? 'Posted' : 'Draft'}>
+          <ActEditor companyId={companyId} layouts={layouts} act={act} canPost={me.role === 'SUPER_ADMIN' || hasCapability(me, 'COMPANY_MANAGE')} />
         </Panel>
       </PageBody>
     </>

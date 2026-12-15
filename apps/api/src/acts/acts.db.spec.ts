@@ -24,7 +24,7 @@ describeIfDb('act drafts (DB)', () => {
   const permissions = {
     can: async () => ({ allowed: allow }),
   } as unknown as PermissionService;
-  const service = new ActsService(prisma, new AuditLogService(prisma), permissions);
+  const service = new ActsService(prisma, new AuditLogService(prisma), permissions, {} as never, {} as never);
   const actor = {
     id: USER,
     email: 'act-spec@example.test',
