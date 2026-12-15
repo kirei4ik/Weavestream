@@ -12,6 +12,12 @@ const FILTER_ERROR_CODES = new Set([
   'UnknownFilterField',
   'UnfilterableField',
   'InvalidFilterValue',
+  'InvalidFilterOperator',
+  'InvalidSort',
+  'UnknownSortField',
+  'UnsortableField',
+  'AmbiguousSortField',
+  'InvalidCursor',
   'TooManySearchTerms',
   'SearchTermTooLong',
 ]);
@@ -36,6 +42,9 @@ export async function listAssets(
     q?: string | string[];
     includeArchived?: boolean;
     fieldFilters?: Record<string, string>;
+    presenceFilters?: Record<string, 'empty' | 'filled'>;
+    sort?: { field: string; direction: 'asc' | 'desc' };
+    columnSlugs?: string[];
     limit?: number;
     cursor?: string;
   } = {},
@@ -48,8 +57,18 @@ export async function listAssets(
   if (params.includeArchived) q.set('includeArchived', 'true');
   if (params.limit) q.set('limit', String(params.limit));
   if (params.cursor) q.set('cursor', params.cursor);
+  if (params.sort) {
+    q.set('sort', params.sort.field);
+    q.set('dir', params.sort.direction);
+  }
+  if (params.columnSlugs && params.columnSlugs.length > 0) {
+    q.set('columns', params.columnSlugs.join(','));
+  }
   for (const [k, v] of Object.entries(params.fieldFilters ?? {})) {
     q.set(`field.${k}`, v);
+  }
+  for (const [k, v] of Object.entries(params.presenceFilters ?? {})) {
+    q.set(`op.${k}`, v);
   }
   const res = await serverApiFetch<AssetPage>(
     `/companies/${companyId}/assets${q.toString() ? `?${q.toString()}` : ''}`,
@@ -89,6 +108,9 @@ export async function listAllAssets(
     q?: string | string[];
     includeArchived?: boolean;
     fieldFilters?: Record<string, string>;
+    presenceFilters?: Record<string, 'empty' | 'filled'>;
+    sort?: { field: string; direction: 'asc' | 'desc' };
+    columnSlugs?: string[];
   } = {},
 ): Promise<{ items: AssetSummary[]; truncated: boolean }> {
   /** The API's own per-request ceiling; asking for more is clamped. */
