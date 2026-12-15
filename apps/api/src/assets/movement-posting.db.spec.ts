@@ -84,7 +84,7 @@ describeIfDb('movement posting (Postgres)', () => {
   const search = new SearchService(prisma);
   const acts = new ActsService(prisma, audit, {
     can: async (actor: AuthedUser) => ({ allowed: actor.id === adminId }),
-  } as unknown as PermissionService);
+  } as unknown as PermissionService, assets, posting);
 
   let companyId = '';
   let adminId = '';
@@ -958,6 +958,278 @@ describeIfDb('movement posting (Postgres)', () => {
     await expectStatus(posting.post(admin, companyId, movement.id, META), 409);
     expect(await raw(device.id, 'status')).toBe(stockCode('computer'));
   });
+
+  it('posts three act lines, updates the cards, and a repeat keeps the same movements', async () => {
+    const computer = await makeDevice('computer');
+    const office = await makeDevice('office');
+    const peripheral = await makeDevice('peripheral');
+    const before = await countMovements();
+    const act = await makeActLines('v2', [
+      { assetId: computer.id, version: await versionCount(computer.id) },
+      { assetId: office.id, version: await versionCount(office.id) },
+      { assetId: peripheral.id, version: await versionCount(peripheral.id) },
+    ], '2026-06-02T10:00:00.000Z', { next: employeeId, origin: stockId, destination: deskId });
+
+    const posted = await scopeAs(admin, () => acts.post(admin, companyId, act.id, META));
+    expect(posted.status).toBe('posted');
+    expect(posted.postedById).toBe(adminId);
+    expect(posted.postedByName).toBe('mov-spec-admin@example.com');
+    expect(posted.items.map((item) => item.movementId)).toEqual([
+      expect.any(String),
+      expect.any(String),
+      expect.any(String),
+    ]);
+    expect(new Set(posted.items.map((item) => item.movementId)).size).toBe(3);
+    expect(await countMovements()).toBe(before + 3);
+    expect(await raw(computer.id, 'status')).toBe(useCode('computer'));
+    expect(await raw(computer.id, 'employee')).toEqual([employeeId]);
+    expect(await raw(office.id, 'status')).toBe(useCode('office'));
+    expect(await raw(peripheral.id, 'employee')).toEqual([employeeId]);
+    for (const item of posted.items) {
+      expect(await postingState(item.movementId!)).toBe('posted');
+      expect(await raw(item.movementId!, 'act')).toBe(posted.number);
+      const movement = await assets.get(admin, companyId, item.movementId!);
+      expect(movement.sourceDocument).toMatchObject({
+        actId: posted.id,
+        actItemId: item.id,
+        number: posted.number,
+      });
+    }
+    expect((await assets.get(admin, companyId, computer.id)).lastPostedMovement?.id).toBe(posted.items[0]!.movementId);
+    const audits = await prisma.auditLog.count({
+      where: { companyId, entityId: act.id, action: 'act.post' },
+    });
+    expect(audits).toBe(1);
+
+    const again = await scopeAs(admin, () => acts.post(admin, companyId, act.id, META));
+    expect(again.items.map((item) => item.movementId)).toEqual(posted.items.map((item) => item.movementId));
+    expect(again.version).toBe(posted.version);
+    expect(await countMovements()).toBe(before + 3);
+    expect(await prisma.auditLog.count({ where: { companyId, entityId: act.id, action: 'act.post' } })).toBe(1);
+  });
+
+  it('posts a return, a transfer, and a location change from act lines', async () => {
+    const returning = await makeDevice('computer', {
+      status: useCode('computer'),
+      employee: employeeId,
+      location: deskId,
+    });
+    const transferring = await makeDevice('office', {
+      status: useCode('office'),
+      employee: employeeId,
+      location: deskId,
+    });
+    const moving = await makeDevice('nas');
+    const returned = await makeActLines('v3', [
+      { assetId: returning.id, version: await versionCount(returning.id) },
+    ], '2026-06-03T10:00:00.000Z', { previous: employeeId, origin: deskId, destination: stockId });
+    const transferred = await makeActLines('v4', [
+      { assetId: transferring.id, version: await versionCount(transferring.id) },
+    ], '2026-06-03T11:00:00.000Z', {
+      previous: employeeId,
+      next: otherEmployeeId,
+      origin: deskId,
+      destination: otherPlaceId,
+    });
+    const relocated = await makeActLines('opt_5', [
+      { assetId: moving.id, version: await versionCount(moving.id) },
+    ], '2026-06-03T12:00:00.000Z', { origin: stockId, destination: deskId });
+
+    await scopeAs(admin, () => acts.post(admin, companyId, returned.id, META));
+    await scopeAs(admin, () => acts.post(admin, companyId, transferred.id, META));
+    await scopeAs(admin, () => acts.post(admin, companyId, relocated.id, META));
+
+    expect(await raw(returning.id, 'employee')).toBeNull();
+    expect(await raw(returning.id, 'status')).toBe(stockCode('computer'));
+    expect(await raw(returning.id, 'location')).toEqual([stockId]);
+    expect(await raw(transferring.id, 'employee')).toEqual([otherEmployeeId]);
+    expect(await raw(transferring.id, 'status')).toBe(useCode('office'));
+    expect(await raw(transferring.id, 'location')).toEqual([otherPlaceId]);
+    expect(await raw(moving.id, 'location')).toEqual([deskId]);
+    expect(await raw(moving.id, 'status')).toBe(stockCode('nas'));
+    expect(await raw(moving.id, 'employee')).toBeNull();
+  });
+
+  it('rolls back every line when the second line has a stale version', async () => {
+    const first = await makeDevice('computer');
+    const second = await makeDevice('server');
+    const act = await makeActLines('v2', [
+      { assetId: first.id, version: await versionCount(first.id) },
+      { assetId: second.id, version: await versionCount(second.id) },
+    ], '2026-06-04T10:00:00.000Z', { next: employeeId, origin: stockId, destination: deskId });
+    await assets.update(admin, companyId, second.id, { fieldValues: { location: otherPlaceId } }, META);
+    const before = await countMovements();
+    const refused = await expectStatus(scopeAs(admin, () => acts.post(admin, companyId, act.id, META)), 409);
+    expect(refused.message).toContain('changed since');
+    expect(await countMovements()).toBe(before);
+    expect(await raw(first.id, 'status')).toBe(stockCode('computer'));
+    expect(await raw(first.id, 'employee')).toBeNull();
+    expect((await prisma.act.findFirst({ where: { id: act.id } }))?.status).toBe('draft');
+    expect(await prisma.actItem.count({ where: { actId: act.id, movementId: { not: null } } })).toBe(0);
+  });
+
+  it('refuses the whole act when one line already has a later posted movement', async () => {
+    const device = await makeDevice('computer');
+    const later = await makeMovement({
+      deviceSlug: 'computer',
+      deviceId: device.id,
+      kind: 'v2',
+      at: '2026-09-01T10:00:00.000Z',
+      next: employeeId,
+      origin: stockId,
+      destination: deskId,
+    });
+    await posting.post(admin, companyId, later.id, META);
+    const act = await makeActLines('v2', [
+      { assetId: device.id, version: await versionCount(device.id) },
+    ], '2026-06-05T10:00:00.000Z', { next: employeeId, origin: deskId, destination: stockId });
+    const before = await countMovements();
+    const refused = await expectStatus(scopeAs(admin, () => acts.post(admin, companyId, act.id, META)), 409);
+    expect(refused.message).toContain('later posted movement');
+    expect(await countMovements()).toBe(before);
+    expect((await prisma.act.findFirst({ where: { id: act.id } }))?.status).toBe('draft');
+    expect((await assets.get(admin, companyId, device.id)).lastPostedMovement?.id).toBe(later.id);
+  });
+
+  it('refuses a second act on equipment another act already posted', async () => {
+    const device = await makeDevice('network');
+    const first = await makeActLines('v2', [
+      { assetId: device.id, version: await versionCount(device.id) },
+    ], '2026-06-06T10:00:00.000Z', { next: employeeId, origin: stockId, destination: deskId });
+    const second = await makeActLines('v4', [
+      { assetId: device.id, version: await versionCount(device.id) },
+    ], '2026-06-06T11:00:00.000Z', {
+      previous: employeeId,
+      next: otherEmployeeId,
+      origin: deskId,
+      destination: otherPlaceId,
+    });
+    await scopeAs(admin, () => acts.post(admin, companyId, first.id, META));
+    const before = await countMovements();
+    const refused = await expectStatus(scopeAs(admin, () => acts.post(admin, companyId, second.id, META)), 409);
+    expect(refused.message).toContain('changed since');
+    expect(await countMovements()).toBe(before);
+    expect((await prisma.act.findFirst({ where: { id: second.id } }))?.status).toBe('draft');
+    expect(await raw(device.id, 'employee')).toEqual([employeeId]);
+  });
+
+  it('refuses act posting without both privileges and accepts a super admin', async () => {
+    const missing = randomUUID();
+    const fullGlobal = { ...fullOnly, globalAccess: 'FULL' as const, platformCapabilities: [] };
+    await expectStatus(scopeAs(fullOnly, () => acts.post(fullOnly, companyId, missing, META)), 403);
+    await expectStatus(scopeAs(fullGlobal, () => acts.post(fullGlobal, companyId, missing, META)), 403);
+    await expectStatus(scopeAs(manageOnly, () => acts.post(manageOnly, companyId, missing, META)), 403);
+
+    const device = await makeDevice('peripheral');
+    const act = await makeActLines('v2', [
+      { assetId: device.id, version: await versionCount(device.id) },
+    ], '2026-06-07T10:00:00.000Z', { next: employeeId, origin: stockId, destination: deskId });
+    const superAdmin = { ...admin, role: 'SUPER_ADMIN' as const, platformCapabilities: [] };
+    const posted = await scopeAs(superAdmin, () => acts.post(superAdmin, companyId, act.id, META));
+    expect(posted.status).toBe('posted');
+    expect(posted.postedById).toBe(adminId);
+    expect(await raw(device.id, 'employee')).toEqual([employeeId]);
+  });
+
+  it('does not post receipt, repair, or write-off acts', async () => {
+    const device = await makeDevice('computer');
+    const before = await countMovements();
+    for (const kind of ['v1', 'v5', 'v6', 'v7'] as const) {
+      const act = await makeActLines(kind, [
+        { assetId: device.id, version: await versionCount(device.id) },
+      ], `2026-06-08T1${kind.at(-1)}:00:00.000Z`, { next: employeeId, origin: stockId });
+      const refused = await expectStatus(scopeAs(admin, () => acts.post(admin, companyId, act.id, META)), 409);
+      expect(refused.message).toContain(`kind ${kind}`);
+      expect((await prisma.act.findFirst({ where: { id: act.id } }))?.status).toBe('draft');
+    }
+    expect(await countMovements()).toBe(before);
+    expect(await raw(device.id, 'status')).toBe(stockCode('computer'));
+  });
+
+  it('rolls the act back for a personal device and for an archived device', async () => {
+    const personal = await makeDevice('computer', { usage_type: 'personal' });
+    const archived = await makeDevice('office');
+    await prisma.asset.update({ where: { id: archived.id }, data: { archivedAt: new Date('2026-01-01T00:00:00.000Z') } });
+    const before = await countMovements();
+    for (const [device, kind] of [[personal, 'personal'], [archived, 'archived']] as const) {
+      const act = await makeActLines('v2', [
+        { assetId: device.id, version: await versionCount(device.id) },
+      ], kind === 'personal' ? '2026-06-10T10:00:00.000Z' : '2026-06-10T11:00:00.000Z', {
+        next: employeeId,
+        origin: stockId,
+        destination: deskId,
+      });
+      const refused = await expectStatus(scopeAs(admin, () => acts.post(admin, companyId, act.id, META)), 409);
+      expect(refused.message.toLowerCase()).toContain(kind === 'personal' ? 'personal' : 'archived');
+      expect((await prisma.act.findFirst({ where: { id: act.id } }))?.status).toBe('draft');
+    }
+    expect(await countMovements()).toBe(before);
+  });
+
+  it('refuses to post an act with no lines', async () => {
+    const act = await prisma.act.create({
+      data: {
+        companyId,
+        number: `ACT-${randomUUID().slice(0, 8)}`,
+        eventAt: new Date('2026-06-09T10:00:00.000Z'),
+        kind: 'v2',
+        authorId: adminId,
+      },
+    });
+    const refused = await expectStatus(scopeAs(admin, () => acts.post(admin, companyId, act.id, META)), 400);
+    expect(refused.message).toContain('at least one line');
+    expect((await prisma.act.findFirst({ where: { id: act.id } }))?.status).toBe('draft');
+  });
+
+  function scopeAs<T>(actor: AuthedUser, run: () => Promise<T>): Promise<T> {
+    return runWithTenantContext(
+      {
+        userId: actor.id,
+        role: actor.role,
+        email: actor.email,
+        allowedCompanyIds: [companyId],
+        isSuperAdmin: actor.role === 'SUPER_ADMIN',
+        globalAccess: actor.globalAccess ?? 'NONE',
+        requestId: 'act-post',
+        ip: '127.0.0.1',
+        userAgent: 'movement-posting-spec',
+      },
+      run,
+    );
+  }
+
+  function countMovements() {
+    return prisma.asset.count({ where: { companyId, assetLayoutId: layouts.get('movement') } });
+  }
+
+  function makeActLines(
+    kind: string,
+    items: Array<{ assetId: string; version: number }>,
+    at: string,
+    parties: { previous?: string; next?: string; origin?: string; destination?: string } = {},
+  ) {
+    return prisma.act.create({
+      data: {
+        companyId,
+        number: `ACT-${randomUUID().slice(0, 8)}`,
+        eventAt: new Date(at),
+        kind,
+        authorId: adminId,
+        previousUserId: parties.previous ?? null,
+        nextUserId: parties.next ?? null,
+        originId: parties.origin ?? null,
+        destinationId: parties.destination ?? null,
+        items: {
+          create: items.map((item, index) => ({
+            companyId,
+            position: index + 1,
+            assetId: item.assetId,
+            expectedVersion: item.version,
+          })),
+        },
+      },
+    });
+  }
 
   async function makeUser(
     email: string,

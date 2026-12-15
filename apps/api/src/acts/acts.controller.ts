@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import {
   actEquipmentQuerySchema,
@@ -68,6 +68,18 @@ export class ActsController {
     @Req() req: Request,
   ) {
     return this.acts.update(actor, companyId, id, dto, meta(req));
+  }
+
+  @Post(':id/post')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermission('asset.write', { companyIdFrom: 'params.companyId' })
+  async post(
+    @CurrentUser() actor: AuthedUser,
+    @Param('companyId', new ParseUUIDPipe()) companyId: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Req() req: Request,
+  ) {
+    return this.acts.post(actor, companyId, id, meta(req));
   }
 }
 

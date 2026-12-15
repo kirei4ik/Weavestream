@@ -174,6 +174,7 @@ export const AUDIT_ACTIONS = {
   act: {
     create: 'act.create',
     update: 'act.update',
+    post: 'act.post',
   },
   asset: {
     create: 'asset.create',

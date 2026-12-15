@@ -22,6 +22,6 @@ import { TagsModule } from '../tags/tags.module.js';
   ],
   controllers: [AssetsController],
   providers: [AssetsService, MovementPostingService],
-  exports: [AssetsService],
+  exports: [AssetsService, MovementPostingService],
 })
 export class AssetsModule {}

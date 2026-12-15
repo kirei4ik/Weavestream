@@ -19,11 +19,16 @@ import {
   type UpdateActInput,
 } from '@weavestream/shared';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { AuditLogService } from '../audit/audit.service.js';
+import { AuditLogService, type PersistedAuditEntry } from '../audit/audit.service.js';
 import { AUDIT_ACTIONS } from '../audit/audit-actions.js';
 import { PermissionService } from '../rbac/permission.service.js';
 import type { AuthedUser } from '../common/current-user.decorator.js';
 import type { RequestMeta } from '../common/request-meta.js';
+import { AssetsService } from '../assets/assets.service.js';
+import { lockAndSnapshotAsset } from '../assets/asset-versions.js';
+import { actorCanPostMovement } from '../assets/movement-access.js';
+import { MovementPostingService } from '../assets/movement-posting.service.js';
+import { MOVEMENT_LAYOUT_SLUG } from '../assets/movement-rules.js';
 import { isUniqueConstraintError } from '../prisma/prisma-errors.js';
 import { escapeLikePattern } from '../common/like-pattern.js';
 
@@ -55,6 +60,8 @@ export class ActsService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditLogService,
     private readonly permissions: PermissionService,
+    private readonly assets: AssetsService,
+    private readonly movements: MovementPostingService,
   ) {}
 
   async list(actor: AuthedUser, companyId: string): Promise<ActSummary[]> {
@@ -69,8 +76,12 @@ export class ActsService {
       companyId,
       rows.flatMap((row) => headerIds(row)),
     );
+    const posterNames = await this.userNames(
+      this.prisma,
+      rows.flatMap((row) => (row.postedById ? [row.postedById] : [])),
+    );
     return rows.map((row) => ({
-      ...this.headerOf(row, names),
+      ...this.headerOf(row, names, posterNames),
       itemCount: row._count.items,
     }));
   }
@@ -245,6 +256,144 @@ export class ActsService {
     } catch (error) {
       this.rethrowUnique(error);
     }
+  }
+
+  /**
+   * Post every line in one transaction: lock the act, then the equipment
+   * rows in id order, create one already-applied movement per line, and
+   * mark the act posted. A repeat returns the same movements and writes
+   * nothing new. Any refusal rolls the whole transaction back.
+   */
+  async post(actor: AuthedUser, companyId: string, id: string, meta: RequestMeta): Promise<ActView> {
+    if (!(await actorCanPostMovement(this.prisma, actor, companyId))) {
+      throw new ForbiddenException(
+        'Posting a movement requires company.manage and asset.write in this company.',
+      );
+    }
+
+    const outcome = await this.prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ id: string; status: string }>>`
+        SELECT id, status::text AS status
+        FROM acts
+        WHERE id = CAST(${id} AS uuid) AND company_id = CAST(${companyId} AS uuid)
+        FOR UPDATE
+      `;
+      const row = locked[0];
+      if (!row) throw new NotFoundException();
+      if (row.status === 'posted') return { audits: [] as PersistedAuditEntry[] };
+      if (row.status !== 'draft') {
+        throw new ConflictException('A cancelled act cannot be posted. The draft was not changed.');
+      }
+
+      const act = await tx.act.findFirst({
+        where: { id, companyId },
+        include: { items: { orderBy: { position: 'asc' } } },
+      });
+      if (!act) throw new NotFoundException();
+      if (act.items.length === 0) {
+        throw new BadRequestException('An act needs at least one line. The draft was not changed.');
+      }
+
+      const deviceIds = [...new Set(act.items.map((item) => item.assetId))].sort();
+      for (const deviceId of deviceIds) {
+        if (!(await lockAndSnapshotAsset(tx, companyId, deviceId))) throw new NotFoundException();
+      }
+
+      const layout = await tx.assetLayout.findFirst({
+        where: { slug: MOVEMENT_LAYOUT_SLUG, archivedAt: null },
+        select: { id: true },
+      });
+      if (!layout) {
+        throw new BadRequestException('The movement journal is not available. The draft was not changed.');
+      }
+
+      const audits: PersistedAuditEntry[] = [];
+      for (const item of act.items) {
+        const equipment = await tx.asset.findFirst({
+          where: { id: item.assetId, companyId },
+          select: { id: true, assetLayout: { select: { slug: true } } },
+        });
+        if (!equipment) {
+          throw new BadRequestException(
+            'A line names equipment that is not in this company. The draft was not changed.',
+          );
+        }
+        const version = await tx.assetVersion.aggregate({
+          where: { assetId: item.assetId, companyId },
+          _max: { version: true },
+        });
+        const current = version._max.version ?? 0;
+        if (item.expectedVersion !== current) {
+          throw new ConflictException(
+            'The equipment changed since this draft was saved. The draft was not changed.',
+          );
+        }
+
+        const title = `Act ${act.number} / ${item.position}`;
+        const fieldValues: Record<string, unknown> = {
+          title,
+          event_at: act.eventAt.toISOString(),
+          kind: act.kind,
+          [equipment.assetLayout.slug]: item.assetId,
+          act: act.number,
+          basis: `line ${item.position}`,
+        };
+        if (act.previousUserId) fieldValues.previous_user = act.previousUserId;
+        if (act.nextUserId) fieldValues.next_user = act.nextUserId;
+        if (act.originId) fieldValues.origin = act.originId;
+        if (act.destinationId) fieldValues.destination = act.destinationId;
+
+        const created = await this.assets.createInTransaction(
+          tx,
+          actor,
+          companyId,
+          { assetLayoutId: layout.id, name: title, fieldValues },
+          meta,
+        );
+        audits.push(created.audit);
+        const posted = await this.movements.postDraftInTransaction(
+          tx,
+          actor,
+          companyId,
+          created.asset.id,
+          meta,
+          item.id,
+        );
+        audits.push(...posted.audits);
+      }
+
+      const marked = await tx.act.updateMany({
+        where: { id, companyId, status: 'draft' },
+        data: {
+          status: 'posted',
+          postedById: actor.id,
+          postedAt: new Date(),
+          version: { increment: 1 },
+        },
+      });
+      if (marked.count !== 1) {
+        throw new ConflictException('The act changed during posting. Nothing was saved.');
+      }
+      audits.push(
+        await this.audit.logWithClient(tx, {
+          actorId: actor.id,
+          action: AUDIT_ACTIONS.act.post,
+          entityType: 'Act',
+          entityId: id,
+          companyId,
+          ip: meta.ip,
+          userAgent: meta.userAgent,
+          before: { status: 'draft' },
+          after: { status: 'posted', itemCount: act.items.length },
+        }),
+      );
+      return { audits };
+    });
+
+    for (const entry of outcome.audits) this.audit.dispatch(entry);
+    const view = await this.load(this.prisma, companyId, id);
+    if (!view) throw new NotFoundException();
+    return view;
   }
 
   /**
@@ -520,6 +669,7 @@ export class ActsService {
       companyId,
       uniqueIds([...items.map((item) => item.assetId), ...headerIds(row)]),
     );
+    const posterNames = await this.userNames(tx, row.postedById ? [row.postedById] : []);
     const byId = new Map(assets.map((asset) => [asset.id, asset]));
     const ref = (assetId: string | null) => {
       if (!assetId) return null;
@@ -529,7 +679,7 @@ export class ActsService {
     return {
       ...this.headerOf(row, new Map(
         [...byId.values()].map((asset) => [asset.id, { id: asset.id, name: asset.name }]),
-      )),
+      ), posterNames),
       organization: ref(row.organizationId),
       previousUser: ref(row.previousUserId),
       nextUser: ref(row.nextUserId),
@@ -551,6 +701,19 @@ export class ActsService {
     };
   }
 
+  private async userNames(
+    tx: Tx | PrismaService,
+    ids: string[],
+  ): Promise<Map<string, string>> {
+    const unique = uniqueIds(ids);
+    if (unique.length === 0) return new Map();
+    const rows = await tx.user.findMany({
+      where: { id: { in: unique } },
+      select: { id: true, name: true },
+    });
+    return new Map(rows.map((user) => [user.id, user.name]));
+  }
+
   private headerOf(
     row: {
       id: string;
@@ -570,6 +733,7 @@ export class ActsService {
       destinationId: string | null;
     },
     names: Map<string, { id: string; name: string }>,
+    posterNames: Map<string, string> = new Map(),
   ): Omit<ActView, 'items'> {
     const ref = (id: string | null) => (id ? names.get(id) ?? { id, name: '' } : null);
     return {
@@ -587,6 +751,7 @@ export class ActsService {
       version: row.version,
       status: row.status,
       postedById: row.postedById,
+      postedByName: row.postedById ? posterNames.get(row.postedById) ?? null : null,
       postedAt: row.postedAt ? row.postedAt.toISOString() : null,
     };
   }
