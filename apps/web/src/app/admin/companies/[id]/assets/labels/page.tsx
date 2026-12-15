@@ -44,8 +44,11 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
   const { ids: idsParam, auto, sheet, variant: variantParam } = await searchParams;
   const variant = parseLabelVariant(variantParam);
   // `sheet=a4` lays the same stickers out on A4 self-adhesive sheets (task 04);
-  // the default stays one sticker per printed page (task 02).
+  // `sheet=roll` targets a thermal roll printer: the page itself is one label
+  // (60×40 mm, zero margins) so labels print one after another without gaps.
+  // The default stays one sticker per printed page (task 02).
   const useSheet = sheet === 'a4';
+  const useRoll = sheet === 'roll';
   if (useSheet) assertSheetFits(A4_SHEET);
 
   await requireMe();
@@ -122,9 +125,44 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
   return (
     <main className="label-page">
       <style>{LABEL_PRINT_CSS}</style>
+      {useRoll && (
+        <style>{`
+          @page { size: ${A4_SHEET.cellWidthMm}mm ${A4_SHEET.cellHeightMm}mm; margin: 0; }
+          @media print {
+            .label-page { padding: 0; }
+            .label-sheet {
+              width: ${A4_SHEET.cellWidthMm}mm; height: ${A4_SHEET.cellHeightMm}mm;
+              min-height: 0; padding: 2mm; border: none;
+              break-after: page; page-break-after: always;
+            }
+            .label-sheet:last-of-type { break-after: auto; page-break-after: auto; }
+          }
+        `}</style>
+      )}
       <div className="label-toolbar no-print">
         <LabelPrintButton auto={auto === '1'} disabled={printable.length === 0} />
         <Link href={`/admin/companies/${companyId}/assets`}>К списку</Link>
+        <span className="label-sheet-toggle no-print">
+          Раскладка:{' '}
+          <Link
+            href={`/admin/companies/${companyId}/assets/labels?ids=${encodeURIComponent(idsParam ?? '')}${variant === 'full' ? '' : `&variant=${variant}`}`}
+            style={{ fontWeight: useSheet ? 400 : 700, marginRight: 8 }}
+          >
+            По одной на страницу
+          </Link>
+          <Link
+            href={`/admin/companies/${companyId}/assets/labels?ids=${encodeURIComponent(idsParam ?? '')}&sheet=a4${variant === 'full' ? '' : `&variant=${variant}`}`}
+            style={{ fontWeight: useSheet ? 700 : 400, marginRight: 8 }}
+          >
+            Лист А4
+          </Link>
+          <Link
+            href={`/admin/companies/${companyId}/assets/labels?ids=${encodeURIComponent(idsParam ?? '')}&sheet=roll${variant === 'full' ? '' : `&variant=${variant}`}`}
+            style={{ fontWeight: useRoll ? 700 : 400, marginRight: 8 }}
+          >
+            Лента 60×40
+          </Link>
+        </span>
         <span className="label-variants no-print">
           Состав:{' '}
           {LABEL_VARIANTS.map((option) => (
@@ -139,9 +177,11 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
         </span>
         <span className="label-hint">
           Наклеек к печати: {printable.length} из {ids.length} выбранных.
-          {useSheet
-            ? ` Лист А4: ${A4_SHEET.columns}×${A4_SHEET.rows} = ${A4_SHEET.perPage} на страницу, поля ${A4_SHEET.marginMm} мм.`
-            : ' Одна наклейка на страницу.'}
+          {useRoll
+            ? ` Лента: страница ${A4_SHEET.cellWidthMm}×${A4_SHEET.cellHeightMm} мм без полей, по одной этикетке подряд.`
+            : useSheet
+              ? ` Лист А4: ${A4_SHEET.columns}×${A4_SHEET.rows} = ${A4_SHEET.perPage} на страницу, поля ${A4_SHEET.marginMm} мм.`
+              : ' Одна наклейка на страницу.'}
         </span>
       </div>
       {skippedNotes.length > 0 && (
