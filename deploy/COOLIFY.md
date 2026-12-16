@@ -103,6 +103,31 @@ worker → web. Первая сборка занимает несколько м
 5. Сканирование с телефона: QR ведёт на `https://it.profitreid.ru/go/equipment/<КОД>` — с сессией открывается
    карточка, без сессии — экран входа с возвратом на этот путь.
 
+## Как подтвердить номер, чтобы напечатать наклейку
+
+Печать разрешена только для **подтверждённого** (verified) кода в реестре: на свежем развёртывании реестр пуст, и
+страница этикетки честно отвечает «Постоянный номер не подтверждён в реестре». Код — это значение поля
+«Инвентарный номер (постоянный)» (`inventory_no`) в карточке; если оно не заполнено, код всё равно задаётся при
+подтверждении (страница печатает код реестра). `companyId` и `assetId` — из адреса карточки
+`/admin/companies/{companyId}/assets/{assetId}`.
+
+```sh
+# подтвердить номер (резерв + публикация, идемпотентно для того же устройства)
+docker compose -f deploy/coolify.compose.yml exec registry \
+  node --experimental-sqlite --no-warnings src/cli.mjs confirm \
+  --code 'IT-00042' --company '<companyId>' --asset '<assetId>'
+
+# посмотреть статус кода или все коды устройства
+docker compose -f deploy/coolify.compose.yml exec registry \
+  node --experimental-sqlite --no-warnings src/cli.mjs status --code 'IT-00042'
+docker compose -f deploy/coolify.compose.yml exec registry \
+  node --experimental-sqlite --no-warnings src/cli.mjs status --company '<companyId>' --asset '<assetId>'
+```
+
+Тот же код нельзя подтвердить для другого устройства или компании (`The code is bound to a different target.`);
+списанный код не переиспользуется; после подтверждения печать наклейки становится доступна. Массовый перенос
+номеров из старого журнала автонумерации — задача 29 (`import-ledger`).
+
 ## Шаг 6. Постоянные ссылки: отдельный домен не нужен
 
 Решение владельца (16.12.2026): QR печатается с адресом приложения `https://it.profitreid.ru/go/equipment/{код}`.

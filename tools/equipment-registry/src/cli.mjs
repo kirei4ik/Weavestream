@@ -137,6 +137,64 @@ function importLedgerCommand(flags) {
   });
 }
 
+function requireFlags(flags, names) {
+  for (const name of names) {
+    if (!flags[name]) throw new Error(`--${name} is required`);
+  }
+}
+
+/** Reserve a new code as pending (never reuses an already reserved code). */
+function reserveCommand(flags) {
+  requireFlags(flags, ['code', 'company', 'asset']);
+  withRegistry(flags, (registry) => {
+    const identity = registry.reserve({ code: flags.code, companyId: flags.company, assetId: flags.asset });
+    log(`reserved ${flags.code} for asset ${flags.asset} (identity ${identity.identityId ?? identity.id}, state ${identity.state})`);
+  });
+}
+
+/**
+ * Publish a code for a device: reserve if new (idempotent when it already
+ * belongs to this very target), then confirm so the label can be printed.
+ * A code bound to another asset/company, a retired code or another device's
+ * reservation fails with 409 and changes nothing.
+ */
+function confirmCommand(flags) {
+  requireFlags(flags, ['code', 'company', 'asset']);
+  withRegistry(flags, (registry) => {
+    try {
+      registry.reserve({ code: flags.code, companyId: flags.company, assetId: flags.asset });
+    } catch (error) {
+      if (error?.status !== 409) throw error;
+    }
+    const identity = registry.confirm({ code: flags.code, companyId: flags.company, assetId: flags.asset });
+    log(`confirmed ${flags.code} -> company ${flags.company}, asset ${flags.asset} (identity ${identity.identityId ?? identity.id}, state ${identity.state})`);
+  });
+}
+
+/** Print what the registry knows: by --code (resolve) or by --company/--asset (by-target). */
+function statusCommand(flags) {
+  const dbPath = flags.db ?? process.env.EQUIPMENT_REGISTRY_DB ?? DEFAULT_DB;
+  const db = openRegistryDb(dbPath);
+  try {
+    const registry = new EquipmentRegistry(db);
+    if (flags.company && flags.asset) {
+      process.stdout.write(`${JSON.stringify(registry.byTarget({ companyId: flags.company, assetId: flags.asset }), null, 2)}\n`);
+      return;
+    }
+    if (flags.code) {
+      try {
+        process.stdout.write(`${JSON.stringify(registry.resolve({ code: flags.code }), null, 2)}\n`);
+      } catch (error) {
+        process.stdout.write(`${JSON.stringify({ code: flags.code, routable: false, error: error?.message ?? String(error) })}\n`);
+      }
+      return;
+    }
+    throw new Error('--code or --company with --asset is required');
+  } finally {
+    db.close();
+  }
+}
+
 async function main() {
   const { command, flags } = parseArgs(process.argv.slice(2));
   switch (command) {
@@ -150,9 +208,15 @@ async function main() {
       return importLedgerCommand(flags);
     case 'routing':
       return routingCommand(flags);
+    case 'reserve':
+      return reserveCommand(flags);
+    case 'confirm':
+      return confirmCommand(flags);
+    case 'status':
+      return statusCommand(flags);
     default:
       throw new Error(
-        'Usage: cli.mjs <serve|export|import|import-ledger|routing> [--db path] [--out path] [--from path] [--company id] [--snapshot-out path] [--format nginx-map|json|caddy]',
+        'Usage: cli.mjs <serve|export|import|import-ledger|routing|reserve|confirm|status> [--db path] [--out path] [--from path] [--company id] [--asset id] [--code CODE] [--snapshot-out path] [--format nginx-map|json|caddy]',
       );
   }
 }
