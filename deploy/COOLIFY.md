@@ -113,6 +113,19 @@ worker → web. Первая сборка занимает несколько м
 Если когда-нибудь понадобится отдельный домен-идентификатор — фрагменты nginx/Caddy и генератор карты лежат в
 `tools/equipment-registry/proxy/`, но по умолчанию они не используются.
 
+## Если что-то пошло не так при деплое
+
+* `resolve : lstat .../deploy/tools: no such file or directory` — устаревший compose с `context: .`; в актуальной версии
+  `context: ..` (compose лежит в `deploy/`, контекст сборки — корень репозитория). Обновитесь на `main`.
+* `Warning: The storage /var/lib/postgresql/data keeps its saved host path ... To use that path, open the storage and click
+  Use the variable path` — откройте ресурс → **Storages** и для каждой папки нажмите **Use the variable path** (или выставьте
+  путь вручную). Пути должны быть `/srv/weavestream/postgres`, `/srv/weavestream/files`, `/srv/weavestream/backup`,
+  `/srv/weavestream/redis`, `/srv/weavestream/registry` — тогда подхватятся ваши существующие данные.
+* `Build-time environment variable warning: NODE_ENV=production` — откройте переменную `NODE_ENV` и выключите
+  «Available at Buildtime» (оставьте Runtime only). Не блокирует сборку, но именно так рекомендуется.
+* `Cannot delete environment variable 'DATABASE_URL'` — это ограничение Coolify для ключей, объявленных в compose;
+  оставьте переменные как есть, compose сам собирает `DATABASE_URL`/`REDIS_URL` из `POSTGRES_*`/`REDIS_PASSWORD`.
+
 ## Шаг 7. Обновления и откат
 
 * Обновление: merge PR → кнопка **Deploy** в Coolify (пересоберёт образы, api применит новые миграции).

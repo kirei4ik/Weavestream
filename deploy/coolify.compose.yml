@@ -50,7 +50,8 @@ services:
 
   registry:
     build:
-      context: .
+      # compose file lives in deploy/, so the build context is its parent
+      context: ..
       dockerfile: tools/equipment-registry/Dockerfile
     restart: unless-stopped
     networks: [weavestream-net]
@@ -76,7 +77,8 @@ services:
 
   api:
     build:
-      context: .
+      # compose file lives in deploy/, so the build context is its parent
+      context: ..
       dockerfile: docker/api.Dockerfile
       args:
         WEAVESTREAM_VERSION: ${WEAVESTREAM_VERSION:-1.16.1-stand}
@@ -111,7 +113,8 @@ services:
 
   worker:
     build:
-      context: .
+      # compose file lives in deploy/, so the build context is its parent
+      context: ..
       dockerfile: docker/worker.Dockerfile
       args:
         WEAVESTREAM_VERSION: ${WEAVESTREAM_VERSION:-1.16.1-stand}
@@ -142,7 +145,8 @@ services:
 
   web:
     build:
-      context: .
+      # compose file lives in deploy/, so the build context is its parent
+      context: ..
       dockerfile: docker/web.Dockerfile
       args:
         WEAVESTREAM_VERSION: ${WEAVESTREAM_VERSION:-1.16.1-stand}
