@@ -245,6 +245,9 @@ function shouldPreflightAuth(req: NextRequest): boolean {
     pathname === '/me' ||
     pathname.startsWith('/me/') ||
     pathname.startsWith('/portal/') ||
+    // Permanent equipment addresses (`/go/equipment/{code}`): the receiver
+    // redirects to an admin card, so its session must be refreshed first.
+    pathname.startsWith('/go/equipment/') ||
     // Remote MCP consent: needs the signed-in user like any app page.
     pathname.startsWith('/oauth/consent/')
   );

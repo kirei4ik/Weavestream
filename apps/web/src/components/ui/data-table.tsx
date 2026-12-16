@@ -251,6 +251,8 @@ export function DataTable<T extends { id: string }>({
   renderMobileCard,
   defaultSort,
   disableSort = false,
+  sort: controlledSort,
+  onSortChange,
   stickyColumns = 1,
   layout = 'auto',
   fillHeight = false,
@@ -278,6 +280,13 @@ export function DataTable<T extends { id: string }>({
    * desc) and once more snaps the table back to this sort.
    */
   defaultSort?: { columnId: string; direction?: SortDirection };
+  /**
+   * When `onSortChange` is set, the table does not reorder rows. The parent
+   * owns the order (a server-sorted list) and this state only draws the
+   * header indicator. Clicks report the next asc → desc → cleared cycle.
+   */
+  sort?: { columnId: string; direction: SortDirection } | null;
+  onSortChange?: (next: { columnId: string; direction: SortDirection } | null) => void;
   /**
    * Disables the click-to-sort affordance entirely. Use for tables
    * whose row order comes from the server (audit log, expirations,
@@ -335,7 +344,21 @@ export function DataTable<T extends { id: string }>({
     };
   }, [disableSort, defaultSort]);
 
-  const [sortState, setSortState] = useState<SortState | null>(initialSort);
+  const [uncontrolledSort, setUncontrolledSort] = useState<SortState | null>(initialSort);
+  const sortState = onSortChange ? (controlledSort ?? null) : uncontrolledSort;
+  const setSortState = useCallback(
+    (next: SortState | null | ((current: SortState | null) => SortState | null)) => {
+      if (onSortChange) {
+        onSortChange(typeof next === 'function' ? next(sortState) : next);
+        return;
+      }
+      // Functional updates must read React's latest state. A header click
+      // handler can be one render behind, and a closed-over snapshot would
+      // stay on ascending.
+      setUncontrolledSort((current) => (typeof next === 'function' ? next(current) : next));
+    },
+    [onSortChange, sortState],
+  );
 
   const isColumnSortable = useCallback(
     (c: DataColumn<T>) => {
@@ -351,7 +374,7 @@ export function DataTable<T extends { id: string }>({
   );
 
   const sortedRows = useMemo(() => {
-    if (!sortState) return rows;
+    if (onSortChange || !sortState) return rows;
     const col = columns.find((c) => c.id === sortState.columnId);
     if (!col || !col.sortValue) return rows;
     const sv = col.sortValue;
@@ -366,7 +389,7 @@ export function DataTable<T extends { id: string }>({
         return a.idx - b.idx;
       })
       .map((p) => p.row);
-  }, [rows, columns, sortState]);
+  }, [rows, columns, sortState, onSortChange]);
 
   const handleHeaderClick = useCallback(
     (columnId: string) => {
@@ -385,7 +408,7 @@ export function DataTable<T extends { id: string }>({
         return null;
       });
     },
-    [initialSort],
+    [initialSort, setSortState],
   );
 
   // Tracks whether the table's horizontal scroll container has been

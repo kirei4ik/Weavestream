@@ -71,3 +71,32 @@ describe('nextQuery', () => {
     expect(nextQuery(null)).toBe('');
   });
 });
+
+describe('equipment return path', () => {
+  const { isDocumentNavigationPath, isEquipmentGoPath } = require('./safe-next-path') as typeof import('./safe-next-path');
+
+  it.each(['/go/equipment/IT-00042', '/go/equipment/IT-969900331', '/go/equipment/ИТ-00042', '/go/equipment/it-00042'])(
+    'accepts the sticker path %s',
+    (raw) => {
+      expect(safeNextPath(raw)).toBe(raw);
+      expect(isEquipmentGoPath(raw)).toBe(true);
+      expect(isDocumentNavigationPath(raw)).toBe(true);
+    },
+  );
+
+  it.each([
+    '/go/equipment/../admin',
+    '/go/equipment/IT-00042/../../admin',
+    '/go/equipment/IT%2D00042',
+    '/go/equipment/IT-00042?next=//evil.example',
+    '/go/equipment/IT-00042#x',
+    '/go/equipment/',
+    '//evil.example/go/equipment/IT-00042',
+    'https://evil.example/go/equipment/IT-00042',
+    '/go/equipment/IT-00042 ',
+  ])('rejects %s', (raw) => {
+    expect(safeNextPath(raw)).toBeNull();
+    expect(isEquipmentGoPath(raw)).toBe(false);
+    expect(isDocumentNavigationPath(raw)).toBe(false);
+  });
+});

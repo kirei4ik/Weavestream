@@ -1,0 +1,33 @@
+# equipment-go.caddy — permanent equipment addresses, config version 1.
+#
+# The Caddy twin of proxy/nginx/equipment-go.conf; use one, not both. Owner:
+# task 03. Install on the fixed identifier host only.
+#
+# Layout on the proxy host:
+#   /etc/caddy/equipment-registry/equipment-go.caddy       <- this file
+#   /etc/caddy/equipment-registry/equipment-routes.caddy   <- generated, not versioned
+#
+# Regenerate the import from the registry and reload Caddy:
+#   node --experimental-sqlite src/cli.mjs routing --format caddy \
+#        --target-host it.example.invalid \
+#        --out /etc/caddy/equipment-registry/equipment-routes.caddy
+#
+# 302, never 301, and `Cache-Control: no-store`: an address must be re-asked on
+# every scan so a corrected target takes effect immediately. Codes that are
+# unknown, pending, retired or foreign are the same empty 404.
+
+id.example.invalid {
+	import /etc/caddy/equipment-registry/equipment-routes.caddy
+
+	handle /healthz {
+		header Cache-Control "no-store"
+		respond "ok" 200
+	}
+
+	handle {
+		header Cache-Control "no-store"
+		header Referrer-Policy "no-referrer"
+		header X-Content-Type-Options "nosniff"
+		respond 404
+	}
+}

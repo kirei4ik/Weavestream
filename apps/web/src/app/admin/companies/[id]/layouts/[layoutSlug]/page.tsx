@@ -83,6 +83,21 @@ export default async function LayoutAssetsPage({
 
   const searchTerms = parseSearchTerms(sp.q);
   const includeArchived = sp.archived === '1';
+  const fieldFilters: Record<string, string> = {};
+  const presenceFilters: Record<string, 'empty' | 'filled'> = {};
+  for (const [key, value] of Object.entries(sp)) {
+    if (typeof value !== 'string') continue;
+    if (key.startsWith('field.')) fieldFilters[key.slice('field.'.length)] = value;
+    if (key.startsWith('op.') && (value === 'empty' || value === 'filled')) {
+      presenceFilters[key.slice('op.'.length)] = value;
+    }
+  }
+  const sort =
+    typeof sp.sort === 'string' && (sp.dir === 'asc' || sp.dir === 'desc')
+      ? { field: sp.sort, direction: sp.dir as 'asc' | 'desc' }
+      : null;
+  const columnSlugs =
+    typeof sp.columns === 'string' ? sp.columns.split(',').map((slug) => slug.trim()).filter(Boolean) : [];
 
   // Filter server-side by layoutId so counts + row data stay
   // consistent with the sidebar.
@@ -90,6 +105,10 @@ export default async function LayoutAssetsPage({
     layoutId: layout.id,
     q: searchTerms,
     includeArchived,
+    fieldFilters,
+    presenceFilters,
+    sort: sort ?? undefined,
+    columnSlugs,
   });
 
   return (
@@ -149,6 +168,14 @@ export default async function LayoutAssetsPage({
             includeArchived={includeArchived}
             canManage={manage}
             exportCompanyId={companyId}
+            serverList={{
+              viewerId: me.id,
+              companyId,
+              fieldFilters,
+              presenceFilters,
+              sort,
+              columnSlugs,
+            }}
           />
         </Panel>
       </PageBody>

@@ -226,6 +226,35 @@ export const assetSummarySchema = z.object({
   references: z.record(z.string(), assetReferenceEntrySchema),
   /** True if the signed-in user has starred this asset (detail only). */
   isStarred: z.boolean(),
+  /**
+   * Present only on a movement the caller may read. The act is reached by
+   * this id, never by matching the historical text number. Null when the
+   * movement has no act line.
+   */
+  sourceDocument: z
+    .object({
+      actId: z.guid(),
+      actItemId: z.guid(),
+      number: z.string(),
+      kind: z.string(),
+    })
+    .strict()
+    .nullable()
+    .optional(),
+  /**
+   * Equipment detail only. Latest posted movement. Null when the caller
+   * may read movements and there is none, and when the caller may not.
+   * Omitted on list rows and on every non-equipment asset.
+   */
+  lastPostedMovement: z
+    .object({
+      id: z.guid(),
+      name: z.string(),
+      eventAt: z.string(),
+    })
+    .strict()
+    .nullable()
+    .optional(),
 });
 
 export const assetPageSchema = z.object({

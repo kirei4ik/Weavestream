@@ -12,6 +12,8 @@ import {
   passwordReadWhereFor,
   type PasswordAccessActor,
 } from '../passwords/password-access-policy.js';
+import { actorCanReadMovements } from '../assets/movement-access.js';
+import { MOVEMENT_LAYOUT_SLUG } from '../assets/movement-rules.js';
 
 export interface LinkInput {
   companyId: string;
@@ -577,6 +579,17 @@ export class RelationsService implements RelationPort {
       if (!source) throw new NotFoundException();
     }
 
+    // Movement names are act-level. A reader without asset.write gets a
+    // 404 for the movement itself and no title from either side of a link.
+    const hideMovements = !(await actorCanReadMovements(this.prisma, input.actor, input.companyId));
+    if (hideMovements && input.entityType === 'asset') {
+      const source = await this.prisma.asset.findFirst({
+        where: { id: input.entityId, companyId: input.companyId },
+        select: { assetLayout: { select: { slug: true } } },
+      });
+      if (source?.assetLayout.slug === MOVEMENT_LAYOUT_SLUG) throw new NotFoundException();
+    }
+
     const entityTypeDb = RELATION_ENTITY_TYPE[input.entityType];
     const rows = await this.prisma.relation.findMany({
       where: {
@@ -620,6 +633,9 @@ export class RelationsService implements RelationPort {
               companyId: input.companyId,
               id: { in: assetIds },
               archivedAt: null,
+              ...(hideMovements
+                ? { assetLayout: { is: { slug: { not: MOVEMENT_LAYOUT_SLUG } } } }
+                : {}),
             },
             include: { assetLayout: true },
           })
@@ -666,7 +682,8 @@ export class RelationsService implements RelationPort {
 
       if (counterpart.kind === 'asset') {
         const asset = assetById.get(counterpart.id);
-        if (!asset) continue; // archived or cross-company (defensive)
+        if (!asset) continue; // archived, hidden movement, or cross-company
+        if (hideMovements && asset.assetLayout?.slug === MOVEMENT_LAYOUT_SLUG) continue;
         items.push({
           relationId: row.id,
           kind: 'asset',

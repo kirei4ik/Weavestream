@@ -119,6 +119,11 @@ export function AssetHeaderActions({
               </MenuItem>
             )}
             {!archived && (
+              <MenuItem icon={Icon.tag} href={`${base}/${asset.id}/label?auto=1`} onClick={close}>
+                Печать QR-наклейки
+              </MenuItem>
+            )}
+            {!archived && (
               <MenuItem
                 icon={Icon.copy}
                 onClick={() => {

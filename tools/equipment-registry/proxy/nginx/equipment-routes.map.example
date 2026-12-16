@@ -1,0 +1,13 @@
+# equipment-routes.map.example — shape of the generated file.
+# SYNTHETIC values only; the real file is produced by
+#   node --experimental-sqlite src/cli.mjs routing --format nginx-map --out <path>
+# and is never committed.
+#
+# equipment-routes.map — generated file, do not edit.
+# config version 1
+# generated at 2026-01-01T00:00:00.000Z
+# source equipment-registry
+map $uri $equipment_go_path {
+    default "";
+    "IT-90001" "/go/equipment/IT-90001";
+}

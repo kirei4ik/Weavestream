@@ -7,10 +7,11 @@ import { useRouter } from 'next/navigation';
 import type {
   AssetSummary,
   BulkAssetResult,
+  LayoutFieldSummary,
   LayoutSummary,
   PasswordSummary,
 } from '@weavestream/shared';
-import { BULK_ASSET_IDS_MAX, problemMessage } from '@weavestream/shared';
+import { BULK_ASSET_IDS_MAX, canShowInTable, FILTERABLE_FIELD_TYPES, problemMessage } from '@weavestream/shared';
 import { runInBatches } from './bulk-batches';
 import {
   Btn,
@@ -32,6 +33,16 @@ import { TagFilterMenu } from '../../../../../components/layouts/tag-filter-menu
 import { compactRelative as relative } from '../../../../../lib/relative-time';
 import { editsActiveSearch, withSearchTerm } from '../../../../../lib/search-terms';
 import { usePendingSearchTerms } from '../../../../../lib/hooks/use-pending-search-terms';
+import {
+  assetColumnPrefsKey,
+  fieldSortable,
+  loadColumnPrefs,
+  saveColumnPrefs,
+  sharedTabularFields,
+  visibleColumnIds,
+  type AssetColumnPrefs,
+} from '../../../../../lib/asset-column-prefs';
+import { AssetColumnsButton, AssetFiltersButton } from '../../../../../components/assets/asset-list-controls';
 
 /**
  * Interactive asset list. URL is the source of truth; every filter
@@ -50,6 +61,10 @@ export function AssetsTable({
   includeArchived,
   fieldFilters,
   canManage,
+  viewerId,
+  presenceFilters,
+  sort,
+  columnSlugs,
 }: {
   companyId: string;
   rows: AssetSummary[];
@@ -61,6 +76,10 @@ export function AssetsTable({
   includeArchived: boolean;
   fieldFilters: Record<string, string>;
   canManage: boolean;
+  viewerId: string;
+  presenceFilters: Record<string, 'empty' | 'filled'>;
+  sort: { field: string; direction: 'asc' | 'desc' } | null;
+  columnSlugs: string[];
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -87,6 +106,36 @@ export function AssetsTable({
     () => layouts.find((l) => l.id === layoutId) ?? null,
     [layouts, layoutId],
   );
+  const offeredFields = useMemo(() => {
+    const source = activeLayout
+      ? activeLayout.fields
+      : sharedTabularFields(layouts);
+    return source.filter((field) => field.archivedAt == null && canShowInTable(field.fieldType));
+  }, [activeLayout, layouts]);
+  const systemColumnIds = ['name', 'layout', 'primary', 'source', 'updated'];
+  const columnAllowed = useMemo(
+    () => [...systemColumnIds, ...offeredFields.map((field) => `field:${field.slug}`)],
+    [offeredFields],
+  );
+  const columnHiddenByDefault = useMemo(
+    () => offeredFields.map((field) => `field:${field.slug}`),
+    [offeredFields],
+  );
+  const prefsKey = assetColumnPrefsKey(viewerId, companyId, activeLayout ? `layout:${activeLayout.id}` : 'all');
+  const [columnPrefs, setColumnPrefs] = useState<AssetColumnPrefs>({
+    order: columnAllowed,
+    hidden: columnHiddenByDefault,
+    widths: {},
+  });
+  const [columnPrefsLoaded, setColumnPrefsLoaded] = useState(false);
+  useEffect(() => {
+    setColumnPrefs(loadColumnPrefs(window.localStorage, prefsKey, columnAllowed, ['name'], columnHiddenByDefault));
+    setColumnPrefsLoaded(true);
+  }, [prefsKey, columnAllowed, columnHiddenByDefault]);
+  useEffect(() => {
+    if (!columnPrefsLoaded) return;
+    saveColumnPrefs(window.localStorage, prefsKey, columnPrefs);
+  }, [columnPrefsLoaded, prefsKey, columnPrefs]);
 
   // Walk every loaded row's `fields` to find which slugs hold TAGS values.
   // Unlike `LayoutAssetsTable` this surface is multi-layout, so the set of
@@ -213,6 +262,12 @@ export function AssetsTable({
     if (layoutId) params.set('layout', layoutId);
     if (includeArchived) params.set('archived', '1');
     for (const [k, v] of Object.entries(fieldFilters)) params.set(`field.${k}`, v);
+    for (const [k, v] of Object.entries(presenceFilters)) params.set(`op.${k}`, v);
+    if (sort) {
+      params.set('sort', sort.field);
+      params.set('dir', sort.direction);
+    }
+    if (columnSlugs.length > 0) params.set('columns', columnSlugs.join(','));
     for (const [k, v] of Object.entries(next)) {
       if (v == null || v === '') params.delete(k);
       else params.set(k, v);
@@ -235,6 +290,15 @@ export function AssetsTable({
       if (k === slug) continue;
       params.set(`field.${k}`, v);
     }
+    for (const [k, v] of Object.entries(presenceFilters)) {
+      if (k === slug) continue;
+      params.set(`op.${k}`, v);
+    }
+    if (sort) {
+      params.set('sort', sort.field);
+      params.set('dir', sort.direction);
+    }
+    if (columnSlugs.length > 0) params.set('columns', columnSlugs.join(','));
     const qs = params.toString();
     startTransition(() => {
       router.push(
@@ -251,6 +315,19 @@ export function AssetsTable({
       router.push(`/admin/companies/${companyId}/assets`);
     });
   }
+
+  const extraColumnKey = columnSlugs.join(',');
+  useEffect(() => {
+    if (!columnPrefsLoaded) return;
+    const visible = visibleColumnIds(columnPrefs, columnAllowed, ['name']);
+    const extras = visible
+      .filter((id) => id.startsWith('field:'))
+      .map((id) => id.slice('field:'.length))
+      .sort();
+    if (extras.join(',') === extraColumnKey) return;
+    pushParams({ columns: extras.length > 0 ? extras.join(',') : null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [columnPrefsLoaded, columnPrefs, columnAllowed, extraColumnKey]);
 
   function commitSearch() {
     const next = withSearchTerm(terms, draft);
@@ -283,6 +360,11 @@ export function AssetsTable({
     ...Object.entries(fieldFilters).map(([k, v]) => ({
       key: `field:${k}`,
       label: `${k}: ${v}`,
+      onRemove: () => removeFieldFilter(k),
+    })),
+    ...Object.entries(presenceFilters).map(([k, op]) => ({
+      key: `op:${k}`,
+      label: `${k}: ${op === 'empty' ? 'empty' : 'filled'}`,
       onRemove: () => removeFieldFilter(k),
     })),
   ];
@@ -355,14 +437,16 @@ export function AssetsTable({
   }
 
   async function runBulk(action: 'archive' | 'restore' | 'purge') {
-    if (selectedIds.size === 0) return;
+    const actionable = visibleIds.filter((id) => selectedIds.has(id));
+    // Rows hidden by the current filter stay selected but are not submitted.
+    if (actionable.length === 0) return;
     setBulkPending(true);
     let result: Awaited<ReturnType<typeof runInBatches>>;
     try {
       // The API takes at most BULK_ASSET_IDS_MAX ids per request, and a
       // "select all" over the full list can pass that (#97).
       result = await runInBatches(
-        Array.from(selectedIds),
+        visibleIds.filter((id) => selectedIds.has(id)),
         BULK_ASSET_IDS_MAX,
         (ids) =>
           apiFetch<BulkAssetResult>(
@@ -524,6 +608,41 @@ export function AssetsTable({
           {includeArchived ? 'Hide archived' : 'Show archived'}
         </button>
 
+        <AssetColumnsButton
+          choices={[
+            { id: 'name', label: 'Name', required: true },
+            { id: 'layout', label: 'Layout' },
+            { id: 'primary', label: 'Primary field' },
+            { id: 'source', label: 'Source' },
+            ...offeredFields.map((field) => ({ id: `field:${field.slug}`, label: field.name })),
+            { id: 'updated', label: 'Updated' },
+          ]}
+          prefs={columnPrefs}
+          customized={
+            columnPrefs.hidden.length !== columnHiddenByDefault.length ||
+            Object.keys(columnPrefs.widths).length > 0
+          }
+          onChange={setColumnPrefs}
+          onReset={() => setColumnPrefs({ order: columnAllowed, hidden: columnHiddenByDefault, widths: {} })}
+        />
+        <AssetFiltersButton
+          companyId={companyId}
+          fields={offeredFields.filter(
+            (field) => field.fieldType === 'ASSET_REFERENCE' || FILTERABLE_FIELD_TYPES.has(field.fieldType),
+          )}
+          active={Object.keys(fieldFilters).length + Object.keys(presenceFilters).length > 0}
+          onApply={(draft) => {
+            if (draft.op === 'eq') pushParams({ [`field.${draft.slug}`]: draft.value.trim(), [`op.${draft.slug}`]: null });
+            else pushParams({ [`op.${draft.slug}`]: draft.op, [`field.${draft.slug}`]: null });
+          }}
+          onClear={() => {
+            const next: Record<string, null> = {};
+            for (const slug of Object.keys(fieldFilters)) next[`field.${slug}`] = null;
+            for (const slug of Object.keys(presenceFilters)) next[`op.${slug}`] = null;
+            pushParams(next);
+          }}
+        />
+
         {/* Readers can select to copy; the bulk bar gates the rest. */}
         <button
           type="button"
@@ -565,6 +684,10 @@ export function AssetsTable({
             setPurgeOpen(true);
           }}
           onClear={clearSelection}
+          onPrintLabels={() => {
+            const query = Array.from(selectedIds).join(',');
+            window.open(`/admin/companies/${companyId}/assets/labels?ids=${encodeURIComponent(query)}&auto=1`, '_blank', 'noopener');
+          }}
         />
       )}
       {copyOpen && (
@@ -572,7 +695,7 @@ export function AssetsTable({
           open
           onClose={() => setCopyOpen(false)}
           companyId={companyId}
-          assetIds={Array.from(selectedIds)}
+          assetIds={visibleIds.filter((id) => selectedIds.has(id))}
           onDone={(failedIds) =>
             failedIds.length ? setSelectedIds(new Set(failedIds)) : clearSelection()
           }
@@ -628,8 +751,33 @@ export function AssetsTable({
               someVisibleSelected,
               onToggleAllVisible: toggleSelectAllVisible,
               onToggleRow: toggleRowSelection,
+              extraFields: columnPrefs.order
+                .filter((id) => id.startsWith('field:') && visibleColumnIds(columnPrefs, columnAllowed, ['name']).includes(id))
+                .map((id) => offeredFields.find((field) => `field:${field.slug}` === id))
+                .filter((field): field is LayoutFieldSummary => Boolean(field)),
+              visibleIds: new Set(visibleColumnIds(columnPrefs, columnAllowed, ['name'])),
+              widths: columnPrefs.widths,
             })}
             rows={visibleRows}
+            sort={
+              sort
+                ? {
+                    columnId: sort.field === 'name' || sort.field === 'layout' || sort.field === 'updated'
+                      ? sort.field
+                      : `field:${sort.field}`,
+                    direction: sort.direction,
+                  }
+                : null
+            }
+            onSortChange={(next) => {
+              if (!next) {
+                pushParams({ sort: null, dir: null });
+                return;
+              }
+              const field = next.columnId.startsWith('field:') ? next.columnId.slice('field:'.length) : next.columnId;
+              if (field === 'primary' || field === 'source') return;
+              pushParams({ sort: field, dir: next.direction });
+            }}
             renderMobileCard={(r) => (
               <AssetMobileBody
                 row={r}
@@ -647,9 +795,7 @@ export function AssetsTable({
         open={purgeOpen}
         onClose={() => !bulkPending && setPurgeOpen(false)}
         title={
-          unknownSelectedCount > 0
-            ? `Permanently delete up to ${archivedSelectedCount + unknownSelectedCount} asset${archivedSelectedCount + unknownSelectedCount === 1 ? '' : 's'}?`
-            : `Permanently delete ${archivedSelectedCount} archived asset${archivedSelectedCount === 1 ? '' : 's'}?`
+          `Permanently delete ${archivedSelectedCount} archived asset${archivedSelectedCount === 1 ? '' : 's'}?`
         }
         footer={
           <>
@@ -664,8 +810,7 @@ export function AssetsTable({
               kind="danger"
               loading={bulkPending}
               disabled={
-                !purgeConfirmReady ||
-                (archivedSelectedCount === 0 && unknownSelectedCount === 0)
+                !purgeConfirmReady || archivedSelectedCount === 0
               }
               onClick={() => runBulk('purge')}
             >
@@ -722,8 +867,8 @@ export function AssetsTable({
             >
               <strong>{unknownSelectedCount}</strong> selected asset
               {unknownSelectedCount === 1 ? ' is' : 's are'} hidden by the
-              current filters and not shown here — any that are archived
-              will also be permanently deleted; active ones are skipped.
+              current filters and will not be deleted. Clear the filter to
+              include them.
             </p>
           )}
           <label
@@ -772,6 +917,7 @@ function BulkActionBar({
   onCopy,
   onPurge,
   onClear,
+  onPrintLabels,
 }: {
   totalSelected: number;
   activeSelected: number;
@@ -785,17 +931,16 @@ function BulkActionBar({
   onCopy: () => void;
   onPurge: () => void;
   onClear: () => void;
+  onPrintLabels: () => void;
 }) {
   // Mixed-state rules: Archive only does work on non-archived rows;
   // Restore only does work on archived rows; Permanently Delete only does
   // work on archived rows (the server enforces archive-first, WS-015).
-  // Disable when there's nothing the action could succeed on. Selected
-  // ids hidden by the current server-side filters can't be classified,
-  // so treat them as potentially eligible for every action rather than
-  // wrongly disabling it.
-  const canArchive = activeSelected > 0 || unknownSelected > 0;
-  const canRestore = archivedSelected > 0 || unknownSelected > 0;
-  const canPurge = archivedSelected > 0 || unknownSelected > 0;
+  // Hidden rows stay selected but are not part of the action until the
+  // operator clears the filter and sees them.
+  const canArchive = activeSelected > 0;
+  const canRestore = archivedSelected > 0;
+  const canPurge = archivedSelected > 0;
   return (
     <div
       style={{
@@ -830,17 +975,26 @@ function BulkActionBar({
           }}
         >
           ({activeSelected} active, {archivedSelected} archived
-          {unknownSelected > 0 ? `, ${unknownSelected} filtered out` : ''})
+          {unknownSelected > 0 ? `, ${unknownSelected} hidden not included` : ''})
         </span>
       )}
       <span style={{ flex: 1 }} />
       <Btn
         kind="outline"
         size="sm"
+        icon={Icon.tag}
+        // Read-only action: the print page re-checks access per asset, so a
+        // selection that includes rows the operator cannot read is safe.
+        disabled={totalSelected === 0 || pending}
+        onClick={onPrintLabels}
+      >
+        Печать этикеток
+      </Btn>
+      <Btn
+        kind="outline"
+        size="sm"
         icon={Icon.copy}
-        // Archived assets cannot be copied; selections hidden by a filter
-        // may still be active, so let the server report per-item results.
-        disabled={(activeSelected === 0 && unknownSelected === 0) || pending}
+        disabled={activeSelected === 0 || pending}
         onClick={onCopy}
       >
         Copy to…
@@ -995,6 +1149,9 @@ function assetColumns({
   someVisibleSelected,
   onToggleAllVisible,
   onToggleRow,
+  extraFields,
+  visibleIds,
+  widths,
 }: {
   companyId: string;
   selectionMode: boolean;
@@ -1003,6 +1160,9 @@ function assetColumns({
   someVisibleSelected: boolean;
   onToggleAllVisible: () => void;
   onToggleRow: (id: string) => void;
+  extraFields: LayoutFieldSummary[];
+  visibleIds: Set<string>;
+  widths: Record<string, number>;
 }): DataColumn<AssetSummary>[] {
   const selectColumn: DataColumn<AssetSummary> | null = selectionMode
     ? {
@@ -1029,7 +1189,7 @@ function assetColumns({
     {
       id: 'name',
       header: 'Name',
-      width: 320,
+      width: widths.name ?? 320,
       sortValue: (r) => r.name.toLowerCase(),
       render: (r) => (
         <span
@@ -1058,15 +1218,15 @@ function assetColumns({
     {
       id: 'layout',
       header: 'Layout',
-      width: 180,
+      width: widths.layout ?? 180,
       sortValue: (r) => r.layoutName.toLowerCase(),
       render: (r) => <span style={{ color: 'var(--muted)' }}>{r.layoutName}</span>,
     },
     {
       id: 'primary',
       header: 'Primary field',
-      width: 280,
-      sortValue: (r) => primaryString(r).toLowerCase(),
+      width: widths.primary ?? 280,
+      sortable: false,
       render: (r) => (
         <span
           style={{
@@ -1088,14 +1248,8 @@ function assetColumns({
     {
       id: 'source',
       header: 'Source',
-      width: 180,
-      sortValue: (r) =>
-        r.syncSources.length > 0
-          ? r.syncSources
-              .map((s) => s.driver)
-              .sort()
-              .join(',')
-          : r.externalSource ?? 'manual',
+      width: widths.source ?? 180,
+      sortable: false,
       render: (r) => {
         const drivers =
           r.syncSources.length > 0
@@ -1130,7 +1284,7 @@ function assetColumns({
     {
       id: 'updated',
       header: 'Updated',
-      width: 120,
+      width: widths.updated ?? 120,
       mono: true,
       sortValue: (r) => new Date(r.updatedAt),
       render: (r) => (
@@ -1161,7 +1315,23 @@ function assetColumns({
       ),
     },
   ];
-  return selectColumn ? [selectColumn, ...baseColumns] : baseColumns;
+  const fieldColumns: DataColumn<AssetSummary>[] = extraFields.map((field) => ({
+    id: `field:${field.slug}`,
+    header: field.name,
+    width: widths[`field:${field.slug}`] ?? 200,
+    sortable: fieldSortable(field),
+    sortValue: fieldSortable(field)
+      ? (row) => renderScalar(row.fieldValues[field.slug], field.fieldType, row.references).toLowerCase()
+      : undefined,
+    render: (row) => renderScalar(row.fieldValues[field.slug], field.fieldType, row.references),
+  }));
+  const updatedAt = baseColumns.findIndex((column) => column.id === 'updated');
+  const withFields = [
+    ...baseColumns.slice(0, updatedAt),
+    ...fieldColumns,
+    ...baseColumns.slice(updatedAt),
+  ].filter((column) => column.id === 'open' || visibleIds.has(column.id));
+  return selectColumn ? [selectColumn, ...withFields] : withFields;
 }
 
 function primaryString(row: AssetSummary): string {

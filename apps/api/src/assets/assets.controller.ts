@@ -29,10 +29,11 @@ import {
   bulkCloneAssetsSchema,
   cloneAssetSchema,
   createAssetSchema,
-  fieldSlugSchema,
   redactAssetVersionsSchema,
   restoreAssetVersionSchema,
   updateAssetSchema,
+  postMovementSchema,
+  type PostMovementInput,
   type BulkAssetIdsInput,
   type BulkCloneAssetsInput,
   type AssetVersionListQuery,
@@ -43,6 +44,8 @@ import {
   type UpdateAssetInput,
 } from '@weavestream/shared';
 import { AssetsService } from './assets.service.js';
+import { readAssetListQuery } from './asset-list-query.js';
+import { MovementPostingService } from './movement-posting.service.js';
 import { CurrentUser, type AuthedUser } from '../common/current-user.decorator.js';
 import { RequirePermission } from '../rbac/require-permission.decorator.js';
 import { RequireStepUp } from '../auth/step-up/require-step-up.decorator.js';
@@ -67,8 +70,12 @@ import { PermissionService } from '../rbac/permission.service.js';
  *   - `includeArchived=true` — includes soft-deleted assets.
  *   - `field.<slug>=<value>` — value-equality filter against that field
  *     (text types trimmed and case-insensitive; a DROPDOWN accepts the
- *     choice label or slug). Without `layout`, every layout's field with
- *     that slug counts.
+ *     choice label or slug; a linked asset matches its id). Without
+ *     `layout`, every layout's field with that slug counts.
+ *   - `op.<slug>=empty|filled` — a linked-asset field is empty or not.
+ *   - `sort=<slug|name|updated|layout>&dir=asc|desc` — one column, applied
+ *     before pagination. Empties stay last. `id` breaks ties.
+ *   - `columns=<slug,slug>` — extra tabular fields to return on each row.
  *   - `limit=<int>`, `cursor=<uuid>` — keyset pagination (bounded 1..200).
  */
 @Controller({ path: 'companies/:companyId/assets', version: '1' })
@@ -76,6 +83,7 @@ export class AssetsController {
   constructor(
     private readonly assets: AssetsService,
     private readonly permissions: PermissionService,
+    private readonly movements?: MovementPostingService,
   ) {}
 
   /**
@@ -112,33 +120,24 @@ export class AssetsController {
     @Param('companyId', new ParseUUIDPipe()) companyId: string,
     @Query() query: Record<string, string | string[] | undefined>,
   ) {
-    // Build the filter map from a validated entry list rather than
-    // dynamic bracket-writes. `fieldSlugSchema` enforces the canonical
-    // lowercase snake_case shape used by `AssetField.slug`, which by
-    // construction rejects reserved keys like `__proto__`, `prototype`,
-    // and `constructor` — so prototype pollution is impossible.
-    const fieldFilters: Record<string, string> = Object.fromEntries(
-      Object.entries(query).flatMap(([key, value]) => {
-        if (!key.startsWith('field.') || typeof value !== 'string') return [];
-        const slug = key.slice('field.'.length);
-        return fieldSlugSchema.safeParse(slug).success
-          ? ([[slug, value]] as const)
-          : [];
-      }),
-    );
     // Only `q` may repeat (stacked search terms). Any other key that
-    // arrives repeated (an array) is ignored.
+    // arrives repeated (an array) is ignored. Slugs reject reserved keys
+    // like `__proto__`, so prototype pollution is impossible.
     const single = (key: string): string | undefined => {
       const value = query[key];
       return typeof value === 'string' ? value : undefined;
     };
+    const parsed = readAssetListQuery(query);
     const q = query['q'];
     const limit = single('limit');
     return this.assets.list(actor, companyId, {
       layoutId: single('layout'),
       q: Array.isArray(q) ? q.filter((t): t is string => typeof t === 'string') : q,
       includeArchived: single('includeArchived') === 'true',
-      fieldFilters,
+      fieldFilters: parsed.fieldFilters,
+      presenceFilters: parsed.presenceFilters,
+      sort: parsed.sort,
+      columnSlugs: parsed.columnSlugs,
       limit: limit ? parseInt(limit, 10) : undefined,
       cursor: single('cursor'),
     });
@@ -153,9 +152,10 @@ export class AssetsController {
   @Get('counts-by-layout')
   @RequirePermission('asset.read', { companyIdFrom: 'params.companyId' })
   async countsByLayout(
+    @CurrentUser() actor: AuthedUser,
     @Param('companyId', new ParseUUIDPipe()) companyId: string,
   ) {
-    return this.assets.countsByLayout(companyId);
+    return this.assets.countsByLayout(actor, companyId);
   }
 
   /**
@@ -269,6 +269,9 @@ export class AssetsController {
       throw new BadRequestException({ error: 'InvalidColumns', message: 'Use columns=table or columns=all.' });
     }
     const q = query['q'];
+    // `columns` is already table|all. The list parser also reads `columns`
+    // as field slugs; export does not pass that list, so `table` is not a field.
+    const parsed = readAssetListQuery(query);
     const result = await this.assets.exportCsv(
       actor,
       companyId,
@@ -278,6 +281,8 @@ export class AssetsController {
         includeArchived: single('includeArchived') === 'true',
         tagId: tagId?.data,
         columns: columns.data,
+        fieldFilters: parsed.fieldFilters,
+        presenceFilters: parsed.presenceFilters,
       },
       meta(req),
     );
@@ -396,6 +401,20 @@ export class AssetsController {
     @Req() req: Request,
   ) {
     return this.assets.create(actor, companyId, dto, meta(req));
+  }
+
+  @Post(':id/post')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermission('asset.write', { companyIdFrom: 'params.companyId' })
+  async postMovement(
+    @CurrentUser() actor: AuthedUser,
+    @Param('companyId', new ParseUUIDPipe()) companyId: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body(new ZodBody(postMovementSchema)) dto: PostMovementInput,
+    @Req() req: Request,
+  ) {
+    if (!this.movements) throw new ForbiddenException('Movement posting is not available.');
+    return this.movements.post(actor, companyId, id, meta(req), dto.actItemId);
   }
 
   @Patch(':id')

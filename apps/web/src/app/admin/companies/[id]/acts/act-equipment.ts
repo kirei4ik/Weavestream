@@ -1,0 +1,53 @@
+export type ActEquipmentHit = {
+  id: string;
+  name: string;
+  layoutSlug: string;
+  layoutName: string;
+  inventoryNo: string | null;
+  model: string | null;
+  serial: string | null;
+  matchedOn: 'name' | 'inventory_no' | 'model' | 'serial' | null;
+};
+
+/** Keep every new row from the next server page. A repeated id is not listed twice. */
+export function appendEquipmentPage<T extends { id: string }>(current: T[], page: T[]): T[] {
+  const seen = new Set(current.map((row) => row.id));
+  const next = current.slice();
+  for (const row of page) {
+    if (seen.has(row.id)) continue;
+    seen.add(row.id);
+    next.push(row);
+  }
+  return next;
+}
+
+export function equipmentSearchPath(
+  companyId: string,
+  query: { q?: string; type?: string; limit?: number; cursor?: string | null },
+): string {
+  const params = new URLSearchParams();
+  const q = query.q?.trim();
+  if (q) params.set('q', q);
+  if (query.type) params.set('type', query.type);
+  params.set('limit', String(query.limit ?? 50));
+  if (query.cursor) params.set('cursor', query.cursor);
+  return `/companies/${companyId}/acts/equipment?${params.toString()}`;
+}
+
+export function equipmentPickRefusal(lines: Array<{ assetId: string }>, assetId: string): string | null {
+  if (lines.some((line) => line.assetId === assetId)) {
+    return 'That equipment is already on the act.';
+  }
+  return null;
+}
+
+const MATCH_LABEL: Record<Exclude<ActEquipmentHit['matchedOn'], null>, string> = {
+  name: 'name',
+  inventory_no: 'inventory number',
+  model: 'model',
+  serial: 'serial number',
+};
+
+export function equipmentMatchLabel(matchedOn: ActEquipmentHit['matchedOn']): string | null {
+  return matchedOn ? `Matched ${MATCH_LABEL[matchedOn]}` : null;
+}

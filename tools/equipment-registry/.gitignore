@@ -1,0 +1,6 @@
+# Runtime artefacts of the registry never enter Git.
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+proxy/nginx/equipment-routes.map

@@ -124,6 +124,22 @@ export default async function AssetDetailPage({
           name={asset.name}
           tags={asset.archivedAt ? <Tag tone="warn">archived</Tag> : null}
         />
+        {asset.sourceDocument && (
+          <p style={{ marginTop: 8 }}>
+            <Link href={`/admin/companies/${companyId}/acts/${asset.sourceDocument.actId}`}>
+              Act {asset.sourceDocument.number}
+            </Link>
+          </p>
+        )}
+        {asset.lastPostedMovement && (
+          <p style={{ marginTop: 8 }}>
+            <Link href={`/admin/companies/${companyId}/assets/${asset.lastPostedMovement.id}`}>
+              {asset.lastPostedMovement.name}
+            </Link>
+            {' · '}
+            {formatDateTime(asset.lastPostedMovement.eventAt, timeZone)}
+          </p>
+        )}
         <div
           className="detail-grid-main-aside"
           style={{
