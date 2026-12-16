@@ -48,12 +48,14 @@ export const EQUIPMENT_REGISTRY_TOKEN = process.env.EQUIPMENT_REGISTRY_TOKEN ?? 
 export const EQUIPMENT_REGISTRY_TIMEOUT_MS = timeoutFromEnv(process.env.EQUIPMENT_REGISTRY_TIMEOUT_MS);
 
 /**
- * Permanent equipment address printed on the sticker (task 01). The domain is
- * the owner's decision (14.12.2026): a speaking host separate from the app,
- * so a sticker survives a change of application domain. Only the scheme and
- * host are printed; the code is appended as a single path segment.
+ * Base address printed on the sticker (task 01). The owner's decision
+ * (16.12.2026): the QR points straight at the application receiver
+ * `/go/equipment/{code}` — no separate identifier host and no 302 layer. Fewer
+ * moving parts; if the application domain ever changes, that costs a reprint
+ * of the stickers, which was judged the cheaper trade. The code is appended
+ * as a single path segment.
  */
-export const EQUIPMENT_ID_BASE_URL = process.env.EQUIPMENT_ID_BASE_URL ?? 'https://asset.profitreid.ru';
+export const EQUIPMENT_ID_BASE_URL = process.env.EQUIPMENT_ID_BASE_URL ?? 'https://it.profitreid.ru/go/equipment';
 
 /** A bad value must not turn a scan into a 500: fall back to the default. */
 function timeoutFromEnv(raw: string | undefined): number {
