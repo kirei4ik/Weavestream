@@ -12,7 +12,7 @@ import {
 } from '../../../../../../lib/api-config';
 import { lookupAssetCodes, normalizeEquipmentCode } from '../../../../../../lib/equipment-registry-client';
 import { qrSvgPath } from '../../../../../../lib/qr-svg';
-import { A4_SHEET, assertSheetFits, EquipmentLabel, LABEL_PRINT_CSS, LABEL_VARIANTS, parseLabelVariant } from '../../../../../../components/assets/equipment-label';
+import { A4_SHEET, assertSheetFits, EquipmentLabel, LABEL_PRINT_CSS, LABEL_VARIANTS, parseLabelVariant, resolveRollSize, ROLL_PRESETS } from '../../../../../../components/assets/equipment-label';
 import { LabelPrintButton } from '../[assetId]/label/print-button';
 
 export const dynamic = 'force-dynamic';
@@ -27,7 +27,7 @@ const MAX_LABELS = 200;
 
 type PageProps = {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ ids?: string; auto?: string; sheet?: string; variant?: string }>;
+  searchParams: Promise<{ ids?: string; auto?: string; sheet?: string; variant?: string; w?: string; h?: string }>;
 };
 
 /**
@@ -41,7 +41,7 @@ type PageProps = {
  */
 export default async function BulkLabelsPage({ params, searchParams }: PageProps) {
   const { id: companyId } = await params;
-  const { ids: idsParam, auto, sheet, variant: variantParam } = await searchParams;
+  const { ids: idsParam, auto, sheet, variant: variantParam, w, h } = await searchParams;
   const variant = parseLabelVariant(variantParam);
   // `sheet=a4` lays the same stickers out on A4 self-adhesive sheets (task 04);
   // `sheet=roll` targets a thermal roll printer: the page itself is one label
@@ -50,6 +50,12 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
   const useSheet = sheet === 'a4';
   const useRoll = sheet === 'roll';
   if (useSheet) assertSheetFits(A4_SHEET);
+  // Размер ленты: ?w=&h= со страницы, иначе переменные деплоя Coolify
+  // LABEL_ROLL_WIDTH_MM / LABEL_ROLL_HEIGHT_MM, иначе 60×40.
+  const roll = useRoll
+    ? resolveRollSize({ w, h }, { widthMm: process.env.LABEL_ROLL_WIDTH_MM, heightMm: process.env.LABEL_ROLL_HEIGHT_MM })
+    : { widthMm: A4_SHEET.cellWidthMm, heightMm: A4_SHEET.cellHeightMm };
+  const rollSuffix = `&sheet=roll&w=${roll.widthMm}&h=${roll.heightMm}${variant === 'full' ? '' : `&variant=${variant}`}`;
 
   await requireMe();
   if (!idsParam) notFound();
@@ -127,11 +133,11 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
       <style>{LABEL_PRINT_CSS}</style>
       {useRoll && (
         <style>{`
-          @page { size: ${A4_SHEET.cellWidthMm}mm ${A4_SHEET.cellHeightMm}mm; margin: 0; }
+          @page { size: ${roll.widthMm}mm ${roll.heightMm}mm; margin: 0; }
           @media print {
             .label-page { padding: 0; }
             .label-sheet {
-              width: ${A4_SHEET.cellWidthMm}mm; height: ${A4_SHEET.cellHeightMm}mm;
+              width: ${roll.widthMm}mm; height: ${roll.heightMm}mm;
               min-height: 0; padding: 2mm; border: none;
               break-after: page; page-break-after: always;
             }
@@ -160,8 +166,28 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
             href={`/admin/companies/${companyId}/assets/labels?ids=${encodeURIComponent(idsParam ?? '')}&sheet=roll${variant === 'full' ? '' : `&variant=${variant}`}`}
             style={{ fontWeight: useRoll ? 700 : 400, marginRight: 8 }}
           >
-            Лента 60×40
+            Лента
           </Link>
+          {useRoll && (
+            <>
+              <span style={{ color: '#666', marginRight: 6 }}>размер, мм:</span>
+              {ROLL_PRESETS.map((preset) => (
+                <Link
+                  key={preset.label}
+                  href={`/admin/companies/${companyId}/assets/labels?ids=${encodeURIComponent(idsParam ?? '')}&sheet=roll&w=${preset.widthMm}&h=${preset.heightMm}${variant === 'full' ? '' : `&variant=${variant}`}`}
+                  style={{
+                    fontWeight: roll.widthMm === preset.widthMm && roll.heightMm === preset.heightMm ? 700 : 400,
+                    marginRight: 8,
+                  }}
+                >
+                  {preset.label}
+                </Link>
+              ))}
+              <span style={{ color: '#666', marginRight: 8 }}>
+                сейчас {roll.widthMm}×{roll.heightMm}
+              </span>
+            </>
+          )}
         </span>
         <span className="label-variants no-print">
           Состав:{' '}
@@ -178,7 +204,7 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
         <span className="label-hint">
           Наклеек к печати: {printable.length} из {ids.length} выбранных.
           {useRoll
-            ? ` Лента: страница ${A4_SHEET.cellWidthMm}×${A4_SHEET.cellHeightMm} мм без полей, по одной этикетке подряд.`
+            ? ` Лента: страница ${roll.widthMm}×${roll.heightMm} мм без полей, по одной этикетке подряд.`
             : useSheet
               ? ` Лист А4: ${A4_SHEET.columns}×${A4_SHEET.rows} = ${A4_SHEET.perPage} на страницу, поля ${A4_SHEET.marginMm} мм.`
               : ' Одна наклейка на страницу.'}

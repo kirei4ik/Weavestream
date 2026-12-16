@@ -87,6 +87,47 @@ export const A4_SHEET: {
   },
 };
 
+/**
+ * Thermal roll label sizes, mm. The roll width is fixed by the printer, the
+ * length by the sticker on the liner; a label is one printed page, so the
+ * chosen W×H is what the browser must be told as the paper size.
+ */
+export const ROLL_DEFAULT = { widthMm: 60, heightMm: 40 } as const;
+export const ROLL_PRESETS: readonly { widthMm: number; heightMm: number; label: string }[] = [
+  { widthMm: 60, heightMm: 40, label: '60×40' },
+  { widthMm: 58, heightMm: 40, label: '58×40' },
+  { widthMm: 50, heightMm: 30, label: '50×30' },
+  { widthMm: 40, heightMm: 30, label: '40×30' },
+];
+export const ROLL_LIMITS = { minMm: 10, maxWidthMm: 210, maxHeightMm: 300 } as const;
+
+function parseMm(raw: unknown): number | null {
+  if (typeof raw !== 'string' || !/^\d{1,3}$/.test(raw.trim())) return null;
+  const value = Number(raw.trim());
+  return Number.isInteger(value) ? value : null;
+}
+
+/**
+ * Effective roll size: explicit `?w=&h=` on the print page wins, then the
+ * deployment's `LABEL_ROLL_WIDTH_MM` / `LABEL_ROLL_HEIGHT_MM`, then 60×40.
+ * Values outside the sane label range are ignored — a mistyped millimetre
+ * must not produce a 2-metre "label".
+ */
+export function resolveRollSize(
+  query: { w?: unknown; h?: unknown },
+  env: { widthMm?: string; heightMm?: string } = {},
+): { widthMm: number; heightMm: number } {
+  const { minMm, maxWidthMm, maxHeightMm } = ROLL_LIMITS;
+  const valid = (value: number | null, max: number): value is number => value !== null && value >= minMm && value <= max;
+  const qw = parseMm(query.w);
+  const qh = parseMm(query.h);
+  const ew = parseMm(env.widthMm);
+  const eh = parseMm(env.heightMm);
+  const widthMm = valid(qw, maxWidthMm) ? qw : valid(ew, maxWidthMm) ? ew : ROLL_DEFAULT.widthMm;
+  const heightMm = valid(qh, maxHeightMm) ? qh : valid(eh, maxHeightMm) ? eh : ROLL_DEFAULT.heightMm;
+  return { widthMm, heightMm };
+}
+
 /** Fails when the profile cannot fit — callers must not print a clipped sheet. */
 export function assertSheetFits(profile = A4_SHEET): void {
   const width = profile.columns * profile.cellWidthMm + (profile.columns - 1) * profile.gapXMm;
