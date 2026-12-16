@@ -8,17 +8,24 @@ ENV NODE_ENV=production \
     EQUIPMENT_REGISTRY_PORT=30310 \
     EQUIPMENT_REGISTRY_DB=/var/lib/equipment-registry/registry.sqlite
 
+# tini reaps zombies, su-exec drops to the unprivileged user after the
+# entrypoint has fixed ownership of the (host bind-mounted) data directory.
+RUN apk add --no-cache su-exec tini
+
 WORKDIR /app
 COPY tools/equipment-registry/ /app/
+COPY tools/equipment-registry/entrypoint.sh /usr/local/bin/registry-entrypoint.sh
 
-RUN mkdir -p /var/lib/equipment-registry && addgroup -S registry && adduser -S registry -G registry \
+RUN chmod +x /usr/local/bin/registry-entrypoint.sh \
+    && mkdir -p /var/lib/equipment-registry \
+    && addgroup -S registry && adduser -S registry -G registry \
     && chown -R registry:registry /var/lib/equipment-registry
 
-USER registry
 EXPOSE 30310
 
 # The registry refuses to start without EQUIPMENT_REGISTRY_TOKEN — fail fast.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
     CMD wget -qO- "http://127.0.0.1:${EQUIPMENT_REGISTRY_PORT}/healthz" >/dev/null 2>&1 || exit 1
 
+ENTRYPOINT ["/usr/local/bin/registry-entrypoint.sh"]
 CMD ["node", "--experimental-sqlite", "--no-warnings", "src/cli.mjs", "serve"]

@@ -123,6 +123,10 @@ worker → web. Первая сборка занимает несколько м
   `/srv/weavestream/redis`, `/srv/weavestream/registry` — тогда подхватятся ваши существующие данные.
 * `Build-time environment variable warning: NODE_ENV=production` — откройте переменную `NODE_ENV` и выключите
   «Available at Buildtime» (оставьте Runtime only). Не блокирует сборку, но именно так рекомендуется.
+* `registry` перезапускается с `unable to open database file` — в образе реестра теперь entrypoint, который
+  исправляет владельца bind-каталога `/var/lib/equipment-registry` и сбрасывает права через `su-exec`. Нужен
+  передеплой с актуального `main`; если каталог на хосте создан вручную и всё равно недоступен,
+  `sudo chown -R 100:101 /srv/weavestream/registry` (uid/gid `registry` в alpine-образе) или просто передеплой.
 * `Cannot delete environment variable 'DATABASE_URL'` — это ограничение Coolify для ключей, объявленных в compose;
   оставьте переменные как есть, compose сам собирает `DATABASE_URL`/`REDIS_URL` из `POSTGRES_*`/`REDIS_PASSWORD`.
 
