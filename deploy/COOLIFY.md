@@ -6,8 +6,8 @@
 
 * Coolify с подключённым GitHub-репозиторием `kirei4ik/Weavestream` (ветка `stand/integration` или `main` после мержа PR).
 * Сервер с Docker (Coolify сам ставит). Postgres и Redis поднимаются в этом же compose-стеке — внешние не нужны.
-* DNS: `it.profitreid.ru` → IP сервера (приложение). Для постоянных ссылок — `asset.profitreid.ru` → тот же сервер
-  (нужно только для 302-маршрутизации, см. шаг 7).
+* DNS: `it.profitreid.ru` → IP сервера (приложение). Отдельный домен для ссылок не нужен: QR ведёт прямо на
+  `https://it.profitreid.ru/go/equipment/{код}`.
 * Данные: каталог `DATA_DIR` на хосте (по умолчанию `./data` рядом с compose). В нём `postgres`, `redis`, `files`,
   `backup`, `registry` — всё, что нужно бэкапить.
 
@@ -38,7 +38,8 @@ DATA_DIR=/data/weavestream
 
 # постоянные QR-ссылки (задачи 01/03)
 EQUIPMENT_REGISTRY_TOKEN=<openssl rand -hex 24>
-EQUIPMENT_ID_BASE_URL=https://asset.profitreid.ru
+# необязательно: по умолчанию https://it.profitreid.ru/go/equipment
+# EQUIPMENT_ID_BASE_URL=https://it.profitreid.ru/go/equipment
 
 # лента термопринтера (задача 04), мм — можно менять без пересборки
 LABEL_ROLL_WIDTH_MM=60
@@ -99,21 +100,18 @@ worker → web. Первая сборка занимает несколько м
    (`GET /healthz` через `docker compose exec registry wget -qO- http://127.0.0.1:30310/healthz`).
 4. Наклейка: карточка → меню «…» → «Печать QR-наклейки» → предпросмотр и печать. Если номер ещё не подтверждён —
    страница честно скажет «номер не подтверждён в реестре» (так задумано: печатается только verified-код).
-5. Сканирование с телефона: QR ведёт на `https://asset.profitreid.ru/<КОД>` → 302 → `https://it.profitreid.ru/go/equipment/<КОД>`.
+5. Сканирование с телефона: QR ведёт на `https://it.profitreid.ru/go/equipment/<КОД>` — с сессией открывается
+   карточка, без сессии — экран входа с возвратом на этот путь.
 
-## Шаг 6. Постоянные ссылки: 302-маршрут на `asset.profitreid.ru`
+## Шаг 6. Постоянные ссылки: отдельный домен не нужен
 
-Приложение принимает `/go/equipment/{code}` и само решает, кому показать карточку (требует сессию).
-Отдельный домен `asset.profitreid.ru` должен отвечать `302` на `https://it.profitreid.ru/go/equipment/{code}` по
-генерируемой карте подтверждённых кодов:
+Решение владельца (16.12.2026): QR печатается с адресом приложения `https://it.profitreid.ru/go/equipment/{код}`.
+Слой `302` на отдельном домене не поднимаем — меньше зависимостей. Приёмник `/go/equipment/{code}` сам проверяет
+сессию, реестр и права; без сессии уводит на вход с возвратом на тот же путь. Реестр (`registry`) остаётся: он
+единственный источник «код → устройство → цель».
 
-* **nginx** (на хосте/прокси): возьмите `tools/equipment-registry/proxy/nginx/equipment-go.conf`, карту сгенерируйте:
-  `docker compose exec registry node --experimental-sqlite --no-warnings src/cli.mjs routing --format nginx-map --out /etc/nginx/equipment-registry/equipment-routes.map`
-  (в контейнере — во временный файл, затем скопируйте на прокси), `nginx -s reload`.
-* **Caddy**: `proxy/caddy/equipment-go.caddy`, карта: `routing --format caddy --target-host it.profitreid.ru --out ...`, `caddy reload`.
-
-Карту пересобирайте после каждого подтверждения/алиаса/списания номера — она копия для маршрутизации, а не арбитр.
-Пока `asset.profitreid.ru` не настроен, наклейки можно не печатать (предпросмотр работает, QR будет вести на этот домен).
+Если когда-нибудь понадобится отдельный домен-идентификатор — фрагменты nginx/Caddy и генератор карты лежат в
+`tools/equipment-registry/proxy/`, но по умолчанию они не используются.
 
 ## Шаг 7. Обновления и откат
 
