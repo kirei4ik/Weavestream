@@ -157,10 +157,13 @@ Migration from this installation to another one:
 
 1. `export` on the old installation.
 2. Replace each verified identity's `companyId`/`assetId` with the target on the
-   new installation (a mapping table built from the new asset ids), then bump
-   or drop `checksum` and `import` the file. Identity UUIDs and every old code
-   (aliases included) stay as they are, which is what keeps printed stickers
-   working.
+   new installation (a mapping table built from the new asset ids). Leave every
+   `receipts` row on the target that was confirmed: it is the historical event
+   and is not moved onto the new asset or dropped. Recompute the v2 `checksum`
+   (it covers identities and receipts) and `import` the file. Identity UUIDs
+   and every old code (aliases included) stay as they are, which is what keeps
+   printed stickers working. A version 1 snapshot has no receipts; putting
+   receipts on version 1 does not import.
 3. Regenerate the routing map (below) and reload the proxy.
 4. Scan one old sticker on the **new** system and confirm it opens the
    expected card.

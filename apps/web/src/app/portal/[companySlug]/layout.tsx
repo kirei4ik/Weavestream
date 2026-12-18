@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { CompanyShell } from '../../../components/shell/company-shell';
 import { getMe, getMeForMetadata } from '../../../lib/server-api/auth';
+import { SESSION_COOKIE_NAME } from '../../../lib/api-config';
 import { listLayouts } from '../../../lib/server-api/layouts';
 import { getAssetCountsByLayout } from '../../../lib/server-api/assets';
 import { listSubnets } from '../../../lib/server-api/ipam';
@@ -53,7 +54,7 @@ export default async function PortalLayout({
 }) {
   const { companySlug } = await params;
   const cookieStore = await cookies();
-  if (!cookieStore.get('ws_session')) redirect('/login');
+  if (!cookieStore.get(SESSION_COOKIE_NAME)) redirect('/login');
 
   const me = await getMe();
   if (!me) redirect('/login');

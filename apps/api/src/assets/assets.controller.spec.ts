@@ -92,7 +92,10 @@ describe('AssetsController CSV export', () => {
     expect(exportCsv).toHaveBeenCalledWith(
       actor,
       COMPANY,
-      { layoutId: LAYOUT, q: ['a', 'b'], includeArchived: true, tagId: TAG, columns: 'all' },
+      {
+        layoutId: LAYOUT, q: ['a', 'b'], includeArchived: true, tagId: TAG, columns: 'all',
+        fieldFilters: {}, presenceFilters: {},
+      },
       expect.anything(),
     );
     expect(headers['Content-Type']).toBe('text/csv; charset=utf-8');

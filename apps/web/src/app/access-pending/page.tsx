@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { getMe } from '../../lib/server-api/auth';
+import { SESSION_COOKIE_NAME } from '../../lib/api-config';
 import { getSettings } from '../../lib/server-api/settings';
 import { activeMemberships, canAccessAdminShell } from '../../lib/roles';
 import { AuthShell } from '../../components/shell/auth-shell';
@@ -18,7 +19,7 @@ import { LogoutButton } from '../../components/shell/logout-button';
  */
 export default async function AccessPendingPage() {
   const cookieStore = await cookies();
-  if (!cookieStore.get('ws_session')) redirect('/login');
+  if (!cookieStore.get(SESSION_COOKIE_NAME)) redirect('/login');
 
   const me = await getMe();
   if (!me) redirect('/login');

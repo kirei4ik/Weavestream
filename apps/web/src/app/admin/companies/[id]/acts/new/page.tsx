@@ -13,7 +13,7 @@ import { companyCrumbs } from '../../../../../../lib/company-crumbs';
 import { ACT_EQUIPMENT_SLUGS, ACT_PARTY_SLUG } from '@weavestream/shared';
 import { ActEditor } from '../act-editor';
 
-export const metadata: Metadata = { title: 'New act' };
+export const metadata: Metadata = { title: 'Новый акт' };
 
 const PARTY_SLUGS = new Set<string>(Object.values(ACT_PARTY_SLUG));
 const EQUIPMENT_SLUGS = new Set<string>(ACT_EQUIPMENT_SLUGS);
@@ -34,12 +34,12 @@ export default async function NewActPage({
   return (
     <>
       <PageHeader
-        crumbs={companyCrumbs(term, company, { label: 'Acts', href: `/admin/companies/${companyId}/acts` })}
-        title="New act"
-        description="The draft is saved without moving equipment."
+        crumbs={companyCrumbs(term, company, { label: 'Акты', href: `/admin/companies/${companyId}/acts` })}
+        title="Новый акт"
+        description="Черновик сохраняется без перемещения оборудования."
       />
       <PageBody>
-        <Panel title="Draft">
+        <Panel title="Черновик">
           <ActEditor companyId={companyId} layouts={layouts} />
         </Panel>
       </PageBody>

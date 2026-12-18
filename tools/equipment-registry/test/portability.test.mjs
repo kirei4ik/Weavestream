@@ -4,7 +4,7 @@
 // move a verified identity), never through confirm.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { RegistryError } from '../src/service.mjs';
+import { RegistryError, snapshotChecksum } from '../src/service.mjs';
 import { renderNginxMap } from '../src/routing.mjs';
 import { openTestRegistry, verifiedDevice } from './helpers.mjs';
 
@@ -57,16 +57,19 @@ test('a migrated installation gives both old addresses of one device the same, n
   // The new installation has another database and another application host;
   // the mapping registry UUID -> new target comes from the verified import.
   const migrated = JSON.parse(JSON.stringify(snapshot));
-  delete migrated.checksum;
   for (const identity of migrated.identities) {
     if (identity.id !== identityId) continue;
     identity.companyId = 'company-new';
     identity.assetId = 'asset-new';
   }
+  // The receipt stays the original confirmation. Rewriting the identity
+  // target changes the v2 checksum, which has to be recomputed explicitly.
+  migrated.checksum = snapshotChecksum(migrated.identities, migrated.receipts);
   const newInstall = openTestRegistry();
 
-  // A snapshot whose checksum does not describe its contents is refused, so
-  // a truncated or hand-edited copy cannot silently rewrite the registry.
+  // Checksum is an integrity check: a value that does not match the canonical
+  // identities and receipts is refused. It is not a signature. An editor who
+  // recomputes it can change the file; structural rules still apply.
   assert.throws(
     () => newInstall.registry.importSnapshot({ ...migrated, checksum: 'deadbeef' }),
     (error) => error instanceof RegistryError && error.code === 'snapshot_checksum',
@@ -88,6 +91,16 @@ test('a migrated installation gives both old addresses of one device the same, n
     { code: 'IT-00042', path: '/go/equipment/IT-00042' },
     { code: 'IT-00077', path: '/go/equipment/IT-00077' },
   ]);
+  const kept = newInstall.registry.exportSnapshot().receipts.find((row) => row.identityId === identityId);
+  assert.equal(kept.companyId, 'company-old');
+  assert.equal(kept.assetId, 'asset-old');
+  assert.equal(kept.actorKind, 'internal');
+  const published = newInstall.registry.status({ code: 'IT-00042', companyId: 'company-new', assetId: 'asset-new' });
+  assert.equal(published.relation, 'verified');
+  assert.equal(published.receipt, null);
+  const historical = newInstall.registry.status({ code: 'IT-00042', companyId: 'company-old', assetId: 'asset-old' });
+  assert.equal(historical.relation, 'conflict');
+  assert.equal(historical.receipt, null);
   newInstall.close();
 });
 
@@ -114,7 +127,7 @@ test('import validation: version, verified target, one primary, empty snapshot g
   const { registry } = openTestRegistry();
   const snapshot = registry.exportSnapshot();
   assert.throws(
-    () => registry.importSnapshot({ ...snapshot, version: 2 }),
+    () => registry.importSnapshot({ ...snapshot, version: 3 }),
     (error) => error instanceof RegistryError && error.code === 'invalid_snapshot',
   );
   assert.throws(

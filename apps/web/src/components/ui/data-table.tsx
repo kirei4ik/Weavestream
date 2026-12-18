@@ -63,6 +63,12 @@ export type DataColumn<T> = {
    * `sortValue` is defined and `false` otherwise.
    */
   sortable?: boolean;
+  /**
+   * Control rendered beside the header label, outside the sort button.
+   * Clicks and keys stay on that control. Omit it and the header markup
+   * is unchanged.
+   */
+  headerAside?: ReactNode;
 };
 
 /**
@@ -182,6 +188,73 @@ function compareValues(a: SortValue, b: SortValue): number {
     numeric: true,
     sensitivity: 'base',
   });
+}
+
+function HeaderCell({
+  sortable,
+  sorted,
+  direction,
+  align,
+  aside,
+  onSort,
+  children,
+}: {
+  sortable: boolean;
+  sorted: boolean;
+  direction: SortDirection | null;
+  align?: 'left' | 'right' | 'center';
+  aside?: ReactNode;
+  onSort: () => void;
+  children: ReactNode;
+}) {
+  const justify =
+    align === 'right' ? 'flex-end' : align === 'center' ? 'center' : 'flex-start';
+  const label = sortable ? (
+    <button
+      type="button"
+      onClick={onSort}
+      className="dt-sort-btn"
+      style={{
+        all: 'unset',
+        boxSizing: 'border-box',
+        cursor: 'pointer',
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 6,
+        width: aside ? undefined : '100%',
+        justifyContent: justify,
+        color: sorted ? 'var(--text-2)' : 'inherit',
+        font: 'inherit',
+        letterSpacing: 'inherit',
+        textTransform: 'inherit',
+      }}
+    >
+      <span>{children}</span>
+      <SortIndicator direction={sorted ? direction : null} />
+    </button>
+  ) : (
+    children
+  );
+  if (!aside) return <>{label}</>;
+  return (
+    <div
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 2,
+        maxWidth: '100%',
+        justifyContent: justify,
+      }}
+    >
+      {label}
+      <span
+        onMouseDown={(event) => event.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
+      >
+        {aside}
+      </span>
+    </div>
+  );
 }
 
 function SortIndicator({ direction }: { direction: SortDirection | null }) {
@@ -714,39 +787,16 @@ export function DataTable<T extends { id: string }>({
                     ...stickyStyle,
                   }}
                 >
-                  {sortable ? (
-                    <button
-                      type="button"
-                      onClick={() => handleHeaderClick(c.id)}
-                      className="dt-sort-btn"
-                      style={{
-                        all: 'unset',
-                        boxSizing: 'border-box',
-                        cursor: 'pointer',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        width: '100%',
-                        justifyContent:
-                          c.align === 'right'
-                            ? 'flex-end'
-                            : c.align === 'center'
-                              ? 'center'
-                              : 'flex-start',
-                        color: isSorted ? 'var(--text-2)' : 'inherit',
-                        font: 'inherit',
-                        letterSpacing: 'inherit',
-                        textTransform: 'inherit',
-                      }}
-                    >
-                      <span>{c.header}</span>
-                      <SortIndicator
-                        direction={isSorted ? sortState!.direction : null}
-                      />
-                    </button>
-                  ) : (
-                    c.header
-                  )}
+                  <HeaderCell
+                    sortable={sortable}
+                    sorted={isSorted}
+                    direction={isSorted ? sortState!.direction : null}
+                    align={c.align}
+                    aside={c.headerAside}
+                    onSort={() => handleHeaderClick(c.id)}
+                  >
+                    {c.header}
+                  </HeaderCell>
                   {showResizeHandle ? (
                     <span
                       role="separator"

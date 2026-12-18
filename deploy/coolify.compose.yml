@@ -92,6 +92,9 @@ services:
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
       FILE_STORAGE_DIR: /var/lib/weavestream/files
       BACKUP_STORAGE_DIR: /var/lib/weavestream/backup
+      EQUIPMENT_REGISTRY_URL: http://registry:30310
+      EQUIPMENT_REGISTRY_TOKEN: ${EQUIPMENT_REGISTRY_TOKEN}
+      EQUIPMENT_ID_BASE_URL: ${EQUIPMENT_ID_BASE_URL:-https://it.profitreid.ru/go/equipment}
     volumes:
       - ${DATA_DIR:-./data}/files:/var/lib/weavestream/files
       - ${DATA_DIR:-./data}/backup:/var/lib/weavestream/backup:ro

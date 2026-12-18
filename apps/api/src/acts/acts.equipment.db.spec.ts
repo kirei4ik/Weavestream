@@ -67,7 +67,7 @@ describeIfDb('act equipment picker (DB)', () => {
     await prisma.company.create({ data: { id: COMPANY, name: 'Act Equipment Co', slug: 'act-equipment-co' } });
     await prisma.company.create({ data: { id: OTHER, name: 'Act Equipment Other', slug: 'act-equipment-other' } });
 
-    for (const slug of ['computer', 'office', 'peripheral', 'server', 'network', 'nas', 'location', 'movement']) {
+    for (const slug of ['computer', 'office', 'peripheral', 'server', 'network', 'nas', 'location', 'employee', 'movement']) {
       const found = await prisma.assetLayout.findFirst({
         where: { slug, archivedAt: null },
         select: { id: true },
@@ -85,7 +85,11 @@ describeIfDb('act equipment picker (DB)', () => {
 
     for (const slug of ['computer', 'office', 'peripheral', 'location']) {
       fieldIds[slug] = {};
-      for (const field of ['inventory_no', 'model', 'serial']) {
+      const fieldSlugs =
+        slug === 'location'
+          ? ['inventory_no', 'model', 'serial']
+          : ['inventory_no', 'model', 'serial', 'employee'];
+      for (const field of fieldSlugs) {
         const existing = await prisma.assetField.findFirst({
           where: { assetLayoutId: layoutIds[slug]!, slug: field, archivedAt: null },
           select: { id: true },
@@ -99,7 +103,7 @@ describeIfDb('act equipment picker (DB)', () => {
             assetLayoutId: layoutIds[slug]!,
             name: field,
             slug: field,
-            fieldType: 'TEXT',
+            fieldType: field === 'employee' ? 'ASSET_REFERENCE' : 'TEXT',
             position: 880,
             visibleToClients: false,
           },
@@ -148,12 +152,51 @@ describeIfDb('act equipment picker (DB)', () => {
           assetLayoutId: layoutIds.location!,
           name: 'Picker location',
         },
+        {
+          id: uuid(401),
+          companyId: COMPANY,
+          assetLayoutId: layoutIds.employee!,
+          name: 'Picker sender A',
+        },
+        {
+          id: uuid(402),
+          companyId: COMPANY,
+          assetLayoutId: layoutIds.employee!,
+          name: 'Picker sender B',
+        },
+        {
+          id: uuid(403),
+          companyId: OTHER,
+          assetLayoutId: layoutIds.employee!,
+          name: 'Foreign picker sender',
+        },
       ],
     });
 
-    const values: Array<{ companyId: string; assetId: string; assetFieldId: string; value: string }> = [];
-    const put = (assetId: string, slug: string, layout: string, value: string, companyId = COMPANY) => {
+    const values: Array<{
+      companyId: string;
+      assetId: string;
+      assetFieldId: string;
+      value: string | string[];
+    }> = [];
+    const put = (
+      assetId: string,
+      slug: string,
+      layout: string,
+      value: string | string[],
+      companyId = COMPANY,
+    ) => {
       values.push({ companyId, assetId, assetFieldId: fieldIds[layout]![slug]!, value });
+    };
+    const putEmployee = (assetId: string, employeeId: string, companyId = COMPANY) => {
+      const layout =
+        assetId === uuid(301) ? 'office' : assetId === uuid(302) ? 'peripheral' : 'computer';
+      values.push({
+        companyId,
+        assetId,
+        assetFieldId: fieldIds[layout]!.employee!,
+        value: [employeeId],
+      });
     };
     for (let n = 1; n <= COMPUTERS; n += 1) {
       put(uuid(n), 'inventory_no', 'computer', `INV15-${pad(n)}`);
@@ -172,6 +215,11 @@ describeIfDb('act equipment picker (DB)', () => {
     put(uuid(304), 'inventory_no', 'computer', 'INV15-0051', OTHER);
     put(uuid(304), 'serial', 'computer', 'SER15-0051', OTHER);
     put(uuid(305), 'inventory_no', 'location', 'INV15-0051');
+    for (let n = 1; n <= 60; n += 1) putEmployee(uuid(n), uuid(401));
+    for (let n = 61; n <= 70; n += 1) putEmployee(uuid(n), uuid(402));
+    putEmployee(uuid(301), uuid(401));
+    putEmployee(uuid(302), uuid(402));
+    putEmployee(uuid(303), uuid(401));
     for (let offset = 0; offset < values.length; offset += 200) {
       await prisma.assetFieldValue.createMany({ data: values.slice(offset, offset + 200) });
     }
@@ -344,6 +392,41 @@ describeIfDb('act equipment picker (DB)', () => {
       }, META),
     ).rejects.toMatchObject({ message: 'An act line must be equipment.' });
     expect(await prisma.act.findFirst({ where: { companyId: COMPANY, number: 'A-15-3' } })).toBeNull();
+  });
+
+  it('filters equipment by the selected transfer sender across pages and searches', async () => {
+    const first = await service.searchEquipment(actor, COMPANY, { senderId: uuid(401), limit: 50 });
+    expect(first.items).toHaveLength(50);
+    expect(first.nextCursor).toBe(uuid(50));
+    const allA = await pages({ senderId: uuid(401), limit: 50 });
+    expect(allA).toHaveLength(61);
+    expect(allA.some((row) => row.id === uuid(60))).toBe(true);
+    expect(allA.some((row) => row.id === uuid(61))).toBe(false);
+    expect(allA.some((row) => row.id === uuid(301))).toBe(true);
+    expect(allA.some((row) => row.id === uuid(302))).toBe(false);
+    expect(allA.some((row) => row.id === uuid(303))).toBe(false);
+
+    const typed = await pages({ senderId: uuid(402), type: 'computer', q: 'INV15-' });
+    expect(typed.map((row) => row.id)).toEqual(
+      Array.from({ length: 10 }, (_, index) => uuid(61 + index)),
+    );
+    const peripheral = await pages({ senderId: uuid(402), type: 'peripheral' });
+    expect(peripheral.map((row) => row.id)).toEqual([uuid(302)]);
+
+    const miss = await service.searchEquipment(actor, COMPANY, {
+      senderId: uuid(401),
+      q: 'INV15-0061',
+      limit: 50,
+    });
+    expect(miss.items).toEqual([]);
+  });
+
+  it('refuses a sender that is not an active employee of this company', async () => {
+    for (const senderId of [uuid(305), uuid(403), uuid(999)]) {
+      await expect(
+        service.searchEquipment(actor, COMPANY, { senderId, limit: 50 }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    }
   });
 
   it('does not reveal another company through a page cursor or a denied search', async () => {

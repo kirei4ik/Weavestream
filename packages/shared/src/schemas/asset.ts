@@ -3,6 +3,7 @@ import { FieldTypeValues } from './field-types.js';
 import { integrationTargetProvenanceSchema } from './integration.js';
 import { assetIntegrationSectionSchema } from './integration-section.js';
 import { actorRefSchema } from './user.js';
+import { equipmentLabelStateSchema } from './equipment-label.js';
 
 /**
  * Dynamic Asset DTOs. The *exact* per-field value shape is not known at
@@ -255,6 +256,12 @@ export const assetSummarySchema = z.object({
     .strict()
     .nullable()
     .optional(),
+  /**
+   * Equipment detail only. Label marking state read from the six hidden
+   * layout fields; omitted on list rows, non-equipment assets and for
+   * client users who cannot see those fields.
+   */
+  labelState: equipmentLabelStateSchema.optional(),
 });
 
 export const assetPageSchema = z.object({

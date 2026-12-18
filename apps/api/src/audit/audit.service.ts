@@ -4,6 +4,12 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { getTenantContext } from '@weavestream/shared/server';
 
 export interface AuditEntry {
+  /**
+   * Stable primary key. Omit it everywhere except the equipment-identity
+   * projection, which reuses the registry transition receipt id so a
+   * replay inserts the same row once.
+   */
+  id?: string;
   actorId: string | null;
   action: string;
   entityType: string;
@@ -109,6 +115,7 @@ export class AuditLogService {
     // See docs/security/data-retention.md.
     const row = await this.prisma.auditLog.create({
       data: {
+        ...(entry.id ? { id: entry.id } : {}),
         actorId: entry.actorId ?? null,
         action: entry.action,
         entityType: entry.entityType,
@@ -162,6 +169,7 @@ export class AuditLogService {
   ): Promise<PersistedAuditEntry> {
     return client.auditLog.create({
       data: {
+        ...(entry.id ? { id: entry.id } : {}),
         actorId: entry.actorId ?? null,
         action: entry.action,
         entityType: entry.entityType,
@@ -185,6 +193,7 @@ export class AuditLogService {
     for (let offset = 0; offset < entries.length; offset += 500) {
       await client.auditLog.createMany({
         data: entries.slice(offset, offset + 500).map((entry) => ({
+          ...(entry.id ? { id: entry.id } : {}),
           actorId: entry.actorId ?? null,
           action: entry.action,
           entityType: entry.entityType,

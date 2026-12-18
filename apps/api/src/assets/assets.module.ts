@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AssetsController } from './assets.controller.js';
+import { EquipmentLabelController } from './equipment-label.controller.js';
+import { EquipmentLabelService } from './equipment-label.service.js';
 import { AssetsService } from './assets.service.js';
 import { MovementPostingService } from './movement-posting.service.js';
 import { FieldTypesModule } from '../field-types/field-types.module.js';
@@ -20,8 +22,8 @@ import { TagsModule } from '../tags/tags.module.js';
     StarsModule,
     TagsModule,
   ],
-  controllers: [AssetsController],
-  providers: [AssetsService, MovementPostingService],
-  exports: [AssetsService, MovementPostingService],
+  controllers: [AssetsController, EquipmentLabelController],
+  providers: [AssetsService, MovementPostingService, EquipmentLabelService],
+  exports: [AssetsService, MovementPostingService, EquipmentLabelService],
 })
 export class AssetsModule {}

@@ -41,11 +41,13 @@ function statusChoices(slug: string) {
     ? [
         { slug: 'opt_1', label: 'In use' },
         { slug: 'opt_2', label: 'In stock' },
+        { slug: 'opt_6', label: 'Written off' },
       ]
     : [
         { slug: 'v1', label: 'In use' },
         { slug: 'v2', label: 'In stock' },
         { slug: 'v3', label: 'In repair' },
+        { slug: 'v6', label: 'Written off' },
       ];
 }
 
@@ -983,6 +985,7 @@ describeIfDb('movement posting (Postgres)', () => {
     expect(await countMovements()).toBe(before + 3);
     expect(await raw(computer.id, 'status')).toBe(useCode('computer'));
     expect(await raw(computer.id, 'employee')).toEqual([employeeId]);
+    expect(await raw(computer.id, 'location')).toEqual([stockId]);
     expect(await raw(office.id, 'status')).toBe(useCode('office'));
     expect(await raw(peripheral.id, 'employee')).toEqual([employeeId]);
     for (const item of posted.items) {
@@ -1022,7 +1025,12 @@ describeIfDb('movement posting (Postgres)', () => {
     const moving = await makeDevice('nas');
     const returned = await makeActLines('v3', [
       { assetId: returning.id, version: await versionCount(returning.id) },
-    ], '2026-06-03T10:00:00.000Z', { previous: employeeId, origin: deskId, destination: stockId });
+    ], '2026-06-03T10:00:00.000Z', {
+      previous: employeeId,
+      next: otherEmployeeId,
+      origin: deskId,
+      destination: stockId,
+    });
     const transferred = await makeActLines('v4', [
       { assetId: transferring.id, version: await versionCount(transferring.id) },
     ], '2026-06-03T11:00:00.000Z', {
@@ -1039,15 +1047,146 @@ describeIfDb('movement posting (Postgres)', () => {
     await scopeAs(admin, () => acts.post(admin, companyId, transferred.id, META));
     await scopeAs(admin, () => acts.post(admin, companyId, relocated.id, META));
 
+    // Return clears the owner and sets in-stock, but the receiver is not
+    // recorded as the owner and the location does not move.
     expect(await raw(returning.id, 'employee')).toBeNull();
     expect(await raw(returning.id, 'status')).toBe(stockCode('computer'));
-    expect(await raw(returning.id, 'location')).toEqual([stockId]);
+    expect(await raw(returning.id, 'location')).toEqual([deskId]);
     expect(await raw(transferring.id, 'employee')).toEqual([otherEmployeeId]);
     expect(await raw(transferring.id, 'status')).toBe(useCode('office'));
     expect(await raw(transferring.id, 'location')).toEqual([otherPlaceId]);
     expect(await raw(moving.id, 'location')).toEqual([deskId]);
     expect(await raw(moving.id, 'status')).toBe(stockCode('nas'));
     expect(await raw(moving.id, 'employee')).toBeNull();
+  });
+
+  it('posts an issue with a non-owner sender and leaves the location unchanged', async () => {
+    const device = await makeDevice('computer', { location: deskId });
+    const act = await makeActLines('v2', [
+      { assetId: device.id, version: await versionCount(device.id) },
+    ], '2026-06-03T10:30:00.000Z', {
+      previous: otherEmployeeId,
+      next: employeeId,
+      destination: stockId,
+    });
+    await scopeAs(admin, () => acts.post(admin, companyId, act.id, META));
+    expect(await raw(device.id, 'employee')).toEqual([employeeId]);
+    expect(await raw(device.id, 'status')).toBe(useCode('computer'));
+    expect(await raw(device.id, 'location')).toEqual([deskId]);
+  });
+
+  it('applies the per-line destination override over the global destination and leaves other lines on the global one', async () => {
+    const overridden = await makeDevice('computer', {
+      status: useCode('computer'),
+      employee: employeeId,
+      location: stockId,
+    });
+    const global = await makeDevice('office', {
+      status: useCode('office'),
+      employee: employeeId,
+      location: stockId,
+    });
+    const act = await makeActLines('v4', [
+      {
+        assetId: overridden.id,
+        version: await versionCount(overridden.id),
+        destinationId: otherPlaceId,
+      },
+      { assetId: global.id, version: await versionCount(global.id) },
+    ], '2026-06-03T11:30:00.000Z', {
+      previous: employeeId,
+      next: otherEmployeeId,
+      destination: deskId,
+    });
+    await scopeAs(admin, () => acts.post(admin, companyId, act.id, META));
+    expect(await raw(overridden.id, 'location')).toEqual([otherPlaceId]);
+    expect(await raw(global.id, 'location')).toEqual([deskId]);
+    expect(await raw(overridden.id, 'employee')).toEqual([otherEmployeeId]);
+    expect(await raw(global.id, 'employee')).toEqual([otherEmployeeId]);
+  });
+
+  it('refuses the whole transfer when a line is not assigned to the sender', async () => {
+    const assigned = await makeDevice('computer', {
+      status: useCode('computer'),
+      employee: employeeId,
+      location: deskId,
+    });
+    const other = await makeDevice('peripheral', {
+      status: useCode('peripheral'),
+      employee: otherEmployeeId,
+      location: deskId,
+    });
+    const act = await makeActLines('v4', [
+      { assetId: assigned.id, version: await versionCount(assigned.id) },
+      { assetId: other.id, version: await versionCount(other.id) },
+    ], '2026-06-03T11:45:00.000Z', {
+      previous: employeeId,
+      next: otherEmployeeId,
+      destination: otherPlaceId,
+    });
+    const before = await countMovements();
+    const refused = await expectStatus(scopeAs(admin, () => acts.post(admin, companyId, act.id, META)), 409);
+    expect(refused.message).toContain('sender');
+    expect(await countMovements()).toBe(before);
+    expect(await raw(assigned.id, 'employee')).toEqual([employeeId]);
+    expect(await raw(other.id, 'employee')).toEqual([otherEmployeeId]);
+  });
+
+  it('refuses a location change whose origin does not match the current location', async () => {
+    const device = await makeDevice('network', { location: deskId });
+    const act = await makeActLines('opt_5', [
+      { assetId: device.id, version: await versionCount(device.id) },
+    ], '2026-06-03T12:30:00.000Z', { origin: stockId, destination: otherPlaceId });
+    const before = await countMovements();
+    const refused = await expectStatus(scopeAs(admin, () => acts.post(admin, companyId, act.id, META)), 409);
+    expect(refused.message).toContain('origin');
+    expect(await countMovements()).toBe(before);
+    expect(await raw(device.id, 'location')).toEqual([deskId]);
+  });
+
+  it('writes off equipment from the current owner, clears it, sets written-off, and does not assign it to the receiver', async () => {
+    for (const [slug, code] of [['computer', 'v6'], ['office', 'opt_6']] as const) {
+      const device = await makeDevice(slug, {
+        status: useCode(slug),
+        employee: employeeId,
+        location: deskId,
+      });
+      const act = await makeActLines('v7', [
+        { assetId: device.id, version: await versionCount(device.id) },
+      ], slug === 'computer' ? '2026-06-03T13:00:00.000Z' : '2026-06-03T13:05:00.000Z', {
+        previous: employeeId,
+        next: otherEmployeeId,
+        destination: otherPlaceId,
+      });
+      const posted = await scopeAs(admin, () => acts.post(admin, companyId, act.id, META));
+      expect(posted.status).toBe('posted');
+      expect(await raw(device.id, 'employee')).toBeNull();
+      expect(await raw(device.id, 'status')).toBe(code);
+      expect(await raw(device.id, 'location')).toEqual([deskId]);
+    }
+  });
+
+  it('refuses write-off unless the sender is the current owner and rolls back the whole act', async () => {
+    const device = await makeDevice('computer', {
+      status: useCode('computer'),
+      employee: employeeId,
+      location: deskId,
+    });
+    const wrongSender = await makeActLines('v7', [
+      { assetId: device.id, version: await versionCount(device.id) },
+    ], '2026-06-03T13:10:00.000Z', { previous: otherEmployeeId });
+    const missingSender = await makeActLines('v7', [
+      { assetId: device.id, version: await versionCount(device.id) },
+    ], '2026-06-03T13:11:00.000Z', {});
+    const before = await countMovements();
+    await expectStatus(scopeAs(admin, () => acts.post(admin, companyId, wrongSender.id, META)), 409);
+    await expectStatus(scopeAs(admin, () => acts.post(admin, companyId, missingSender.id, META)), 400);
+    for (const act of [wrongSender, missingSender]) {
+      expect((await prisma.act.findFirst({ where: { id: act.id } }))?.status).toBe('draft');
+    }
+    expect(await countMovements()).toBe(before);
+    expect(await raw(device.id, 'employee')).toEqual([employeeId]);
+    expect(await raw(device.id, 'status')).toBe(useCode('computer'));
   });
 
   it('rolls back every line when the second line has a stale version', async () => {
@@ -1131,10 +1270,10 @@ describeIfDb('movement posting (Postgres)', () => {
     expect(await raw(device.id, 'employee')).toEqual([employeeId]);
   });
 
-  it('does not post receipt, repair, or write-off acts', async () => {
+  it('does not post receipt or repair acts', async () => {
     const device = await makeDevice('computer');
     const before = await countMovements();
-    for (const kind of ['v1', 'v5', 'v6', 'v7'] as const) {
+    for (const kind of ['v1', 'v5', 'v6'] as const) {
       const act = await makeActLines(kind, [
         { assetId: device.id, version: await versionCount(device.id) },
       ], `2026-06-08T1${kind.at(-1)}:00:00.000Z`, { next: employeeId, origin: stockId });
@@ -1204,7 +1343,7 @@ describeIfDb('movement posting (Postgres)', () => {
 
   function makeActLines(
     kind: string,
-    items: Array<{ assetId: string; version: number }>,
+    items: Array<{ assetId: string; version: number; destinationId?: string | null }>,
     at: string,
     parties: { previous?: string; next?: string; origin?: string; destination?: string } = {},
   ) {
@@ -1225,6 +1364,7 @@ describeIfDb('movement posting (Postgres)', () => {
             position: index + 1,
             assetId: item.assetId,
             expectedVersion: item.version,
+            destinationId: item.destinationId ?? null,
           })),
         },
       },

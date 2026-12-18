@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useState, useTransition } from 'react';
+import { useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { canShowInTable, FILTERABLE_FIELD_TYPES, parseFieldDateTime, problemMessage, safeExternalHref } from '@weavestream/shared';
+import { canShowInTable, parseFieldDateTime, problemMessage, safeExternalHref } from '@weavestream/shared';
 import type {
   AssetExportColumns,
   AssetSummary,
@@ -19,7 +19,14 @@ import {
   visibleColumnIds,
   type AssetColumnPrefs,
 } from '../../lib/asset-column-prefs';
-import { AssetColumnsButton, AssetFiltersButton } from '../assets/asset-list-controls';
+import { columnFilterAside } from '../assets/asset-column-filter';
+import {
+  AssetColumnsButton,
+  AssetFiltersButton,
+  fieldFilterChange,
+  fieldFilterClear,
+  isServerFilterableField,
+} from '../assets/asset-list-controls';
 import { vaultLinkLabel } from '../../lib/vault-link';
 import {
   FormattedCalendarDate,
@@ -42,6 +49,8 @@ import {
   useToast,
 } from '../ui';
 import { downloadApiFile } from '../../lib/api';
+import { RowCheck, TypeListBulkActions } from './layout-asset-bulk';
+import { layoutFilterKey } from './layout-list-selection';
 import { TagFilterMenu } from './tag-filter-menu';
 import { compactRelative as relative } from '../../lib/relative-time';
 import { editsActiveSearch, withSearchTerm } from '../../lib/search-terms';
@@ -115,6 +124,11 @@ export function LayoutAssetsTable({
   // The box only holds the term being typed; committed terms are pills.
   const [draft, setDraft] = useState('');
   const [tagFilter, setTagFilter] = useState<string | null>(null);
+  // Admin type lists only. The portal has no serverList and no bulk bar:
+  // a client must not see archive, copy or label print from this table.
+  const selectionEnabled = Boolean(serverList);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const tabularFields = useMemo(
     () => layout.fields.filter((field) => field.archivedAt == null && canShowInTable(field.fieldType)),
     [layout.fields],
@@ -232,6 +246,54 @@ export function LayoutAssetsTable({
   const activeTag = tagFilter
     ? availableTags.find((t) => t.id === tagFilter) ?? null
     : null;
+
+  const filterKey = layoutFilterKey({
+    layoutId: layout.id,
+    searchTerms: terms,
+    includeArchived,
+    tagId: tagFilter,
+    fieldFilters: serverList?.fieldFilters ?? {},
+    presenceFilters: serverList?.presenceFilters ?? {},
+  });
+  const filterKeyRef = useRef(filterKey);
+  useEffect(() => {
+    if (filterKeyRef.current === filterKey) return;
+    filterKeyRef.current = filterKey;
+    setSelectedIds(new Set());
+  }, [filterKey]);
+
+  const visibleIds = useMemo(() => visibleRows.map((row) => row.id), [visibleRows]);
+  const visibleSelectedCount = visibleIds.filter((id) => selectedIds.has(id)).length;
+  const allVisibleSelected = visibleIds.length > 0 && visibleSelectedCount === visibleIds.length;
+  const someVisibleSelected = visibleSelectedCount > 0 && visibleSelectedCount < visibleIds.length;
+
+  function toggleSelectionMode() {
+    setSelectionMode((on) => {
+      if (on) setSelectedIds(new Set());
+      return !on;
+    });
+  }
+
+  function toggleRowSelection(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleSelectAllVisible() {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        for (const id of visibleIds) next.delete(id);
+      } else {
+        for (const id of visibleIds) next.add(id);
+      }
+      return next;
+    });
+  }
 
   function pushParams(
     next: Record<string, string | undefined | null>,
@@ -485,18 +547,11 @@ export function LayoutAssetsTable({
             />
             <AssetFiltersButton
               companyId={serverList.companyId}
-              fields={layout.fields.filter(
-                (field) =>
-                  field.archivedAt == null &&
-                  (field.fieldType === 'ASSET_REFERENCE' || FILTERABLE_FIELD_TYPES.has(field.fieldType)),
-              )}
+              fields={layout.fields.filter((field) => isServerFilterableField(field))}
               active={serverFiltered}
-              onApply={(draft) => {
-                if (draft.op === 'eq') pushParams({ [`field.${draft.slug}`]: draft.value.trim(), [`op.${draft.slug}`]: null });
-                else pushParams({ [`op.${draft.slug}`]: draft.op, [`field.${draft.slug}`]: null });
-              }}
+              onApply={(draft) => pushParams(fieldFilterChange(draft))}
               onClear={() => {
-                const next: Record<string, null> = {};
+                const next: Record<string, string | null> = { cursor: null };
                 for (const slug of Object.keys(serverList.fieldFilters)) next[`field.${slug}`] = null;
                 for (const slug of Object.keys(serverList.presenceFilters)) next[`op.${slug}`] = null;
                 pushParams(next);
@@ -518,7 +573,44 @@ export function LayoutAssetsTable({
           />
         )}
 
+        {selectionEnabled && (
+          <button
+            type="button"
+            onClick={toggleSelectionMode}
+            aria-pressed={selectionMode}
+            title={selectionMode ? 'Exit selection mode' : 'Select multiple'}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              height: 28,
+              padding: '0 10px',
+              background: selectionMode ? 'var(--accent-soft)' : 'transparent',
+              border: `1px solid ${selectionMode ? 'var(--accent-line)' : 'var(--line-2)'}`,
+              borderRadius: 5,
+              fontSize: 12,
+              color: selectionMode ? 'var(--accent)' : 'var(--text-2)',
+              cursor: 'pointer',
+            }}
+          >
+            <Icon.checkSquare size={12} />
+            {selectionMode ? 'Exit select' : 'Select'}
+          </button>
+        )}
+
       </div>
+
+      {selectionEnabled && selectionMode && selectedIds.size > 0 && serverList && (
+        <TypeListBulkActions
+          companyId={serverList.companyId}
+          basePath={basePath}
+          canManage={canManage}
+          visibleIds={visibleIds}
+          selectedIds={selectedIds}
+          rows={rows}
+          onSelectionChange={setSelectedIds}
+        />
+      )}
 
       <FilterChipRow chips={chips} onClearAll={clearAll} />
 
@@ -566,6 +658,26 @@ export function LayoutAssetsTable({
                 serverSort: Boolean(serverList),
                 showUpdated:
                   !serverList || visibleColumnIds(columnPrefs, columnAllowed, ['name']).includes('updated'),
+                columnFilter: serverList
+                  ? (field) =>
+                      columnFilterAside({
+                        companyId: serverList.companyId,
+                        field,
+                        fieldFilters: serverList.fieldFilters,
+                        presenceFilters: serverList.presenceFilters,
+                        onApply: (draft) => pushParams(fieldFilterChange(draft)),
+                        onClear: (slug) => pushParams(fieldFilterClear(slug)),
+                      })
+                  : undefined,
+                selection: selectionEnabled && selectionMode
+                  ? {
+                      selectedIds,
+                      allVisibleSelected,
+                      someVisibleSelected,
+                      onToggleAll: toggleSelectAllVisible,
+                      onToggleRow: toggleRowSelection,
+                    }
+                  : null,
               })}
               rows={visibleRows}
               sort={
@@ -598,6 +710,8 @@ export function LayoutAssetsTable({
                   layout={layout}
                   extras={columns.extras}
                   basePath={basePath}
+                  selected={selectionEnabled && selectionMode ? selectedIds.has(r.id) : null}
+                  onToggle={selectionEnabled && selectionMode ? () => toggleRowSelection(r.id) : undefined}
                 />
               )}
             />
@@ -731,6 +845,8 @@ function layoutColumns({
   widths,
   serverSort = false,
   showUpdated = true,
+  columnFilter,
+  selection,
 }: {
   layout: LayoutSummary;
   extras: LayoutFieldSummary[];
@@ -741,8 +857,40 @@ function layoutColumns({
   /** Header clicks report a server sort instead of reordering this page. */
   serverSort?: boolean;
   showUpdated?: boolean;
+  /** Header menu for a visible server-filterable field. Absent on the portal list. */
+  columnFilter?: (field: LayoutFieldSummary) => ReactNode;
+  selection?: {
+    selectedIds: Set<string>;
+    allVisibleSelected: boolean;
+    someVisibleSelected: boolean;
+    onToggleAll: () => void;
+    onToggleRow: (id: string) => void;
+  } | null;
 }): DataColumn<AssetSummary>[] {
-  const cols: DataColumn<AssetSummary>[] = [
+  const cols: DataColumn<AssetSummary>[] = [];
+  if (selection) {
+    cols.push({
+      id: '_select',
+      header: (
+        <RowCheck
+          checked={selection.allVisibleSelected}
+          indeterminate={selection.someVisibleSelected}
+          onChange={selection.onToggleAll}
+          ariaLabel={selection.allVisibleSelected ? 'Deselect all visible' : 'Select all visible'}
+        />
+      ),
+      width: 40,
+      sortable: false,
+      render: (row) => (
+        <RowCheck
+          checked={selection.selectedIds.has(row.id)}
+          onChange={() => selection.onToggleRow(row.id)}
+          ariaLabel={`Select ${row.name}`}
+        />
+      ),
+    });
+  }
+  cols.push(
     {
       id: 'name',
       header: 'Name',
@@ -772,12 +920,13 @@ function layoutColumns({
         </span>
       ),
     },
-  ];
+  );
 
   for (const f of extras) {
     cols.push({
       id: `field:${f.slug}`,
       header: f.name,
+      headerAside: columnFilter?.(f),
       width: widths?.[`field:${f.slug}`] ?? 240,
       sortable: serverSort ? fieldSortable(f) : undefined,
       sortValue: !serverSort || fieldSortable(f)
@@ -839,19 +988,30 @@ function LayoutAssetMobileBody({
   layout,
   extras,
   basePath,
+  selected = null,
+  onToggle,
 }: {
   row: AssetSummary;
   layout: LayoutSummary;
   extras: LayoutFieldSummary[];
   basePath: string;
+  /** `null` hides the checkbox. A boolean is the checked state in selection mode. */
+  selected?: boolean | null;
+  onToggle?: () => void;
 }) {
   const updated = new Date(row.updatedAt);
   const firstTwoExtras = extras.slice(0, 2);
   return (
+    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+      {selected !== null && onToggle && (
+        <RowCheck checked={selected} onChange={onToggle} ariaLabel={`Select ${row.name}`} />
+      )}
     <Link
       href={`${basePath}/assets/${row.id}`}
       style={{
         display: 'flex',
+        flex: 1,
+        minWidth: 0,
         flexDirection: 'column',
         gap: 8,
         color: 'inherit',
@@ -906,6 +1066,7 @@ function LayoutAssetMobileBody({
         </span>
       </div>
     </Link>
+    </div>
   );
 }
 

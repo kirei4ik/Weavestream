@@ -16,6 +16,7 @@ import { actorCanPostMovement } from './movement-access.js';
 import {
   MOVEMENT_DEVICE_SLUGS,
   MOVEMENT_LAYOUT_SLUG,
+  planActPosting,
   planPosting,
   referenceId,
   type EquipmentChanges,
@@ -186,24 +187,27 @@ export class MovementPostingService {
         );
       }
 
-      const plan = planPosting(
-        {
-          layoutSlug: equipment.assetLayout.slug,
-          archived: equipment.archivedAt !== null,
-          statusChoices: choiceSlugs(statusField?.options ?? null),
-          status: asText(equipmentValues.get('status')),
-          employeeId: referenceId(equipmentValues.get('employee')),
-          locationId: referenceId(equipmentValues.get('location')),
-          usageType: asText(equipmentValues.get('usage_type')),
-        },
-        {
-          kind: asText(values.get('kind')),
-          previousUserId: referenceId(values.get('previous_user')),
-          nextUserId: referenceId(values.get('next_user')),
-          originId: referenceId(values.get('origin')),
-          destinationId: referenceId(values.get('destination')),
-        },
-      );
+      const equipmentState = {
+        layoutSlug: equipment.assetLayout.slug,
+        archived: equipment.archivedAt !== null,
+        statusChoices: choiceSlugs(statusField?.options ?? null),
+        status: asText(equipmentValues.get('status')),
+        employeeId: referenceId(equipmentValues.get('employee')),
+        locationId: referenceId(equipmentValues.get('location')),
+        usageType: asText(equipmentValues.get('usage_type')),
+      };
+      const movementFacts = {
+        kind: asText(values.get('kind')),
+        previousUserId: referenceId(values.get('previous_user')),
+        nextUserId: referenceId(values.get('next_user')),
+        originId: referenceId(values.get('origin')),
+        destinationId: referenceId(values.get('destination')),
+      };
+      // Act lines use the owner-confirmed rules (ws-2ah.15); standalone
+      // movement drafts keep their original M contract.
+      const plan = actItemId
+        ? planActPosting(equipmentState, movementFacts)
+        : planPosting(equipmentState, movementFacts);
       if (!plan.ok) {
         if (plan.status === 400) throw new BadRequestException(plan.reason);
         throw new ConflictException(plan.reason);

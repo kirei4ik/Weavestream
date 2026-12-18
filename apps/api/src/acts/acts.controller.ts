@@ -89,13 +89,15 @@ function one(query: Record<string, string | string[] | undefined>, key: string):
 }
 
 function equipmentQuery(query: Record<string, string | string[] | undefined>): ActEquipmentQuery {
-  const raw: { q?: string; type?: string; limit?: number; cursor?: string } = {};
+  const raw: { q?: string; type?: string; senderId?: string; limit?: number; cursor?: string } = {};
   const q = one(query, 'q');
   const type = one(query, 'type');
+  const senderId = one(query, 'senderId');
   const limit = one(query, 'limit');
   const cursor = one(query, 'cursor');
   if (q !== undefined && q !== '') raw.q = q;
   if (type !== undefined && type !== '') raw.type = type;
+  if (senderId !== undefined && senderId !== '') raw.senderId = senderId;
   if (limit !== undefined && limit !== '') raw.limit = Number(limit);
   if (cursor !== undefined && cursor !== '') raw.cursor = cursor;
   const parsed = actEquipmentQuerySchema.safeParse(raw);

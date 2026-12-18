@@ -5,14 +5,14 @@ export const ACT_KINDS = ['v1', 'v2', 'v3', 'v4', 'opt_5', 'v5', 'v6', 'v7'] as 
 export type ActKind = (typeof ACT_KINDS)[number];
 
 export const ACT_KIND_LABELS: Record<ActKind, string> = {
-  v1: 'Receipt',
-  v2: 'Issue',
-  v3: 'Return',
-  v4: 'Transfer',
-  opt_5: 'Move',
-  v5: 'To repair',
-  v6: 'From repair',
-  v7: 'Write-off',
+  v1: 'Поступление',
+  v2: 'Выдача',
+  v3: 'Возврат',
+  v4: 'Передача',
+  opt_5: 'Перемещение',
+  v5: 'В ремонт',
+  v6: 'Из ремонта',
+  v7: 'Списание',
 };
 
 /** Equipment layouts a line may reference. The act picker searches all of these. */
@@ -33,6 +33,8 @@ export const actEquipmentQuerySchema = z
   .object({
     q: z.string().trim().max(200).optional(),
     type: z.enum(ACT_EQUIPMENT_SLUGS).optional(),
+    /** Per-transfer sender filter: only equipment assigned to this employee. */
+    senderId: z.guid().optional(),
     limit: z.number().int().min(1).max(200).default(50),
     cursor: z.guid().optional(),
   })
@@ -70,6 +72,25 @@ export const ACT_PARTY_SLUG = {
   destination: 'location',
 } as const;
 
+/**
+ * Shape of a server-assigned act number: `ACT-YYYY-NNNNNN`. The year is
+ * the API server's UTC year at assignment time (a fixed, documented
+ * timezone) — never derived from the act's eventAt. Migration 0105 seeds
+ * the per-company/year counters from numbers matching this shape.
+ */
+export const ACT_NUMBER_PATTERN = /^ACT-\d{4}-\d{6}$/;
+
+/** Format a server-assigned number; refuses anything the series cannot hold. */
+export function formatActNumber(year: number, value: number): string {
+  if (!Number.isInteger(year) || year < 1000 || year > 9999) {
+    throw new RangeError(`Act number year must be 1000..9999, got ${year}`);
+  }
+  if (!Number.isInteger(value) || value < 1 || value > 999999) {
+    throw new RangeError(`Act number value must be 1..999999, got ${value}`);
+  }
+  return `ACT-${year}-${String(value).padStart(6, '0')}`;
+}
+
 export const actNumberSchema = z
   .string()
   .trim()
@@ -83,6 +104,9 @@ const actItemInputSchema = z
   .object({
     assetId: z.guid(),
     position: z.number().int().min(1).max(500),
+    /** Optional per-line location override. Omitted keeps an existing
+     * line's destination on PATCH; null explicitly clears it. */
+    destinationId: z.guid().nullable().optional(),
   })
   .strict();
 
@@ -124,7 +148,17 @@ export const actItemsSchema = z
   });
 
 const headerFields = {
-  number: actNumberSchema,
+  /**
+   * Legacy API-client compatibility: an explicit number is stored as-is
+   * and stays PATCH-editable (`numberAuto: false`). Omitted — the
+   * standard web flow — means the server assigns ACT-YYYY-NNNNNN at
+   * first save and the number is immutable afterwards.
+   */
+  number: actNumberSchema.optional(),
+  /** Idempotency key of one create attempt (randomClientId()). The same
+   * key with the same payload returns the same act; another payload
+   * under the same key is rejected with a 409. */
+  clientKey: z.guid().optional(),
   eventAt: z.string().datetime({ offset: true }),
   kind: actKindSchema,
   organizationId: z.guid().nullable(),
@@ -170,6 +204,9 @@ export const actItemSchema = z
     expectedVersion: z.number().int().min(0),
     /** Movement this line is the basis of. Null until that movement is posted. */
     movementId: z.guid().nullable(),
+    /** Per-line location override; null means use the act's global destination. */
+    destinationId: z.guid().nullable().optional(),
+    destinationName: z.string().nullable().optional(),
   })
   .strict();
 
@@ -190,6 +227,11 @@ export const actSchema = z
     id: z.guid(),
     companyId: z.guid(),
     number: z.string(),
+    /** True when the server assigned the number; such numbers can be
+     * echoed back by PATCH but never changed. Legacy manual numbers
+     * stay PATCH-editable for old API clients (the web UI is
+     * read-only for both). */
+    numberAuto: z.boolean(),
     eventAt: z.string().datetime({ offset: true }),
     kind: actKindSchema,
     organization: actRefSchema.nullable(),

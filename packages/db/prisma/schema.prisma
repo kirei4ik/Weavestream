@@ -244,6 +244,9 @@ model User {
   starredArticles   StarredArticle[]
   chatConversations ChatConversation[]
   identities        UserIdentity[]
+  // ws-af2: phone scan sessions opened by this user (owner-only appends).
+  actScanSessions   ActScanSession[]  @relation("ActScanSessionCreator")
+  inventoryRounds InventoryRound[]
 
   createdArticles         Article[]         @relation("ArticleCreator")
   updatedArticles         Article[]         @relation("ArticleUpdater")
@@ -338,7 +341,10 @@ model Company {
   assetFieldValues AssetFieldValue[]
   assets           Asset[]
   acts             Act[]
+  actScanSessions  ActScanSession[]
+  inventoryRounds InventoryRound[]
   actItems         ActItem[]
+  actNumberCounters ActNumberCounter[]
   creator          User?             @relation("CompanyCreator", fields: [createdBy], references: [id], onDelete: SetNull)
   folders          Folder[]
   monitoredDomains MonitoredDomain[]
@@ -794,6 +800,8 @@ model Asset {
   actItems               ActItem[]
   // Act lines for which this movement is the posted basis (task 11).
   actItemsAsMovement     ActItem[]               @relation("ActItemMovement")
+  // Per-line destination location override (ws-2ah.15).
+  actItemsAsDestination  ActItem[]               @relation("ActItemDestination")
   actsAsOrganization     Act[]                   @relation("ActOrganization")
   actsAsPreviousUser     Act[]                   @relation("ActPreviousUser")
   actsAsNextUser         Act[]                   @relation("ActNextUser")
@@ -2532,14 +2540,50 @@ enum ActStatus {
   @@map("act_status")
 }
 
+// ws-af2: the phone half of a draft-act scan session. The id is an opaque
+// row locator carried in the QR URL — not a credential. Every endpoint
+// re-derives the actor from the signed-in session and checks
+// `createdByUserId === actor.id`, so a copied id grants nothing. Only one
+// session per act may be `active`; the partial unique index in migration
+// 0106 enforces it, and an expired `active` row is flipped to `revoked`
+// under the parent act lock before the next session is created.
+enum ActScanSessionStatus {
+  active
+  revoked
+
+  @@map("act_scan_session_status")
+}
+
+// One phone scan session against one draft act (ws-af2). No relation
+// fields: the service always queries by companyId/actId columns directly,
+// so Company/Act/User models stay untouched.
+model ActScanSession {
+  id              String               @id @default(uuid()) @db.Uuid
+  companyId       String               @map("company_id") @db.Uuid
+  actId           String               @map("act_id") @db.Uuid
+  createdByUserId String               @map("created_by_user_id") @db.Uuid
+  status          ActScanSessionStatus @default(active)
+  expiresAt       DateTime             @map("expires_at")
+  createdAt       DateTime             @default(now()) @map("created_at")
+  revokedAt       DateTime?            @map("revoked_at")
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  act       Act     @relation(fields: [actId], references: [id], onDelete: Cascade)
+  createdBy User    @relation("ActScanSessionCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+
+  @@index([companyId, actId], map: "act_scan_sessions_company_act_idx")
+  @@index([companyId, createdByUserId], map: "act_scan_sessions_company_creator_idx")
+  @@map("act_scan_sessions")
+}
+
 // Company-scoped act (task 22). Posting is task 16 and is not exposed here.
 // Header parties are assets of a fixed layout (entity, employee, location).
 // `version` is the optimistic lock for the whole document.
 model Act {
-  id             String    @id @default(uuid()) @db.Uuid
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   companyId      String    @map("company_id") @db.Uuid
   number         String
-  eventAt        DateTime  @map("event_at")
+  eventAt        DateTime  @map("event_at") @db.Timestamptz(6)
   kind           String
   organizationId String?   @map("organization_id") @db.Uuid
   previousUserId String?   @map("previous_user_id") @db.Uuid
@@ -2547,12 +2591,19 @@ model Act {
   originId       String?   @map("origin_id") @db.Uuid
   destinationId  String?   @map("destination_id") @db.Uuid
   authorId       String    @map("author_id") @db.Uuid
+  // ws-2ah.2: `numberAuto` marks a server-assigned ACT-YYYY-NNNNNN number
+  // that PATCH may echo back but never change; a manual (legacy) number
+  // stays editable. `createKey`/`createPayloadHash` make POST idempotent:
+  // the same key with the same payload returns the same act.
+  numberAuto        Boolean   @default(false) @map("number_auto")
+  createKey         String?   @map("create_key") @db.Uuid
+  createPayloadHash String?   @map("create_payload_hash")
   version        Int       @default(1)
   status         ActStatus @default(draft)
   postedById     String?   @map("posted_by") @db.Uuid
-  postedAt       DateTime? @map("posted_at")
-  createdAt      DateTime  @default(now()) @map("created_at")
-  updatedAt      DateTime  @updatedAt @map("updated_at")
+  postedAt       DateTime? @map("posted_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   company      Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
   organization Asset?  @relation("ActOrganization", fields: [organizationId], references: [id], onDelete: Restrict)
@@ -2563,16 +2614,34 @@ model Act {
   author       User    @relation("ActAuthor", fields: [authorId], references: [id], onDelete: Restrict)
   poster       User?   @relation("ActPoster", fields: [postedById], references: [id], onDelete: Restrict)
   items        ActItem[]
+  // ws-af2: phone scan sessions opened against this draft.
+  scanSessions ActScanSession[]
 
   @@unique([companyId, number], map: "acts_company_number_uniq")
+  @@unique([companyId, createKey], map: "acts_company_create_key_uniq")
   @@index([companyId, eventAt], map: "acts_company_event_idx")
   @@map("acts")
+}
+
+// One numbering series per company and calendar year (ws-2ah.2). The
+// counter is only ever advanced by a row-locked upsert inside the act
+// create transaction, never read-then-written, so parallel creates in
+// the same series get distinct numbers.
+model ActNumberCounter {
+  companyId String @map("company_id") @db.Uuid
+  year      Int
+  lastValue Int    @default(0) @map("last_value")
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@id([companyId, year])
+  @@map("act_number_counters")
 }
 
 // One equipment row of an act. `expectedVersion` is the asset version
 // captured when the line was added and is not refreshed on later saves.
 model ActItem {
-  id              String @id @default(uuid()) @db.Uuid
+  id              String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   companyId       String @map("company_id") @db.Uuid
   actId           String @map("act_id") @db.Uuid
   position        Int
@@ -2581,14 +2650,36 @@ model ActItem {
   // Set only when a movement is posted against this line. One line, one movement.
   // Null on drafts and on historical movements that have only text act/basis.
   movementId      String? @unique(map: "act_items_movement_id_uniq") @map("movement_id") @db.Uuid
+  // ws-2ah.15: optional per-line destination location; null keeps the act's
+  // global destination (or "do not change" where the kind has no location).
+  destinationId   String? @map("destination_id") @db.Uuid
 
-  company  Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  act      Act     @relation(fields: [actId], references: [id], onDelete: Cascade)
-  asset    Asset   @relation(fields: [assetId], references: [id], onDelete: Restrict)
-  movement Asset?  @relation("ActItemMovement", fields: [movementId], references: [id], onDelete: Restrict)
+  company     Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  act         Act     @relation(fields: [actId], references: [id], onDelete: Cascade)
+  asset       Asset   @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  movement    Asset?  @relation("ActItemMovement", fields: [movementId], references: [id], onDelete: Restrict)
+  destination Asset?  @relation("ActItemDestination", fields: [destinationId], references: [id], onDelete: Restrict)
 
   @@unique([actId, assetId], map: "act_items_act_asset_uniq")
   @@unique([actId, position], map: "act_items_act_position_uniq")
   @@index([companyId, assetId], map: "act_items_company_asset_idx")
   @@map("act_items")
+}
+
+// One unfinished round per operator and company (partial index in 0108).
+model InventoryRound {
+  id           String    @id @default(uuid()) @db.Uuid
+  companyId    String    @map("company_id") @db.Uuid
+  operatorId   String    @map("operator_id") @db.Uuid
+  locationName String    @map("location_name")
+  snapshot     Json
+  version      Int       @default(1)
+  startedAt    DateTime  @default(now()) @map("started_at")
+  finishedAt   DateTime? @map("finished_at")
+
+  company  Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  operator User    @relation(fields: [operatorId], references: [id], onDelete: Restrict)
+
+  @@index([companyId, operatorId, startedAt], map: "inventory_rounds_owner_idx")
+  @@map("inventory_rounds")
 }

@@ -42,6 +42,8 @@
     "@tiptap/suggestion": "^3.31.4",
     "@uiw/react-codemirror": "^4.25.12",
     "@weavestream/shared": "workspace:*",
+    "@zxing/browser": "0.2.1",
+    "@zxing/library": "0.23.0",
     "cmdk": "^1.1.1",
     "css-tree": "3.2.1",
     "dompurify": "3.5.1",

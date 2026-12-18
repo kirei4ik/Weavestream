@@ -19,6 +19,15 @@ export const TENANT_SCOPED_MODELS = new Set<string>([
   // requires asset.write at the HTTP layer; the middleware only pins tenant.
   'Act',
   'ActItem',
+  // ws-af2 (0106): phone scan sessions carry companyId, and every service
+  // query pins it — the middleware makes that a hard rule for Prisma-model
+  // reads.
+  'ActScanSession',
+  'InventoryRound',
+  // ws-2ah.2: per-company/year numbering counters. The service only
+  // touches them through raw SQL that always binds company_id, but the
+  // model is listed so any future Prisma-model query stays scoped.
+  'ActNumberCounter',
   // Edit history (0098); denormalised companyId, same pattern as PasswordVersion.
   'AssetVersion',
   'Relation',

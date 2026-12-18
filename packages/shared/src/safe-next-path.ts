@@ -22,9 +22,23 @@ const HALO_GO_PATH = /^\/admin\/go\/halo\/(client|user)\/[0-9]{1,12}$/;
  */
 const EQUIPMENT_GO_PATH = /^\/go\/equipment\/[\p{L}\p{N}][\p{L}\p{N}._-]{0,62}$/u;
 
+/**
+ * The phone half of a draft-act scan session (ws-af2):
+ * `/admin/companies/{companyId}/acts/{actId}/scan/{sessionId}`. The session
+ * id is an opaque row locator, not a credential — every endpoint still
+ * checks the signed-in user — so carrying the exact path through login and
+ * MFA grants nothing on its own. Same rules as the other entries: an exact,
+ * same-origin path with no query string, so `?next=` can never become an
+ * open redirect.
+ */
+const ACT_SCAN_PATH =
+  /^\/admin\/companies\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/acts\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/scan\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function safeNextPath(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
-  return CONSENT_PATH.test(raw) || HALO_GO_PATH.test(raw) || EQUIPMENT_GO_PATH.test(raw) ? raw : null;
+  return CONSENT_PATH.test(raw) || HALO_GO_PATH.test(raw) || EQUIPMENT_GO_PATH.test(raw) || ACT_SCAN_PATH.test(raw)
+    ? raw
+    : null;
 }
 
 /** `?next=…` for a validated path, or nothing. */

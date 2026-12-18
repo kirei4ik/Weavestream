@@ -36,6 +36,38 @@ describe('AuditLogService integration transaction boundary', () => {
     expect(prisma.auditLog.create).not.toHaveBeenCalled();
   });
 
+  it('keeps an explicit id for the equipment receipt projection and omits it otherwise', async () => {
+    const prisma = makePrisma();
+    const tx = { auditLog: { create: jest.fn().mockResolvedValue({ id: '55555555-5555-4555-8555-555555555555' }) } };
+    const svc = new AuditLogService(prisma as never);
+    const receiptId = '55555555-5555-4555-8555-555555555555';
+
+    await svc.logWithClient(tx as never, {
+      id: receiptId,
+      actorId: 'actor-1',
+      action: 'asset.equipment.confirm',
+      entityType: 'Asset',
+      entityId: 'asset-1',
+      companyId: 'company-1',
+      after: { code: 'IT-00042', state: 'verified' },
+    });
+    expect(tx.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ id: receiptId, action: 'asset.equipment.confirm' }),
+      select: expect.any(Object),
+    });
+
+    tx.auditLog.create.mockClear();
+    await svc.logWithClient(tx as never, {
+      actorId: 'actor-1',
+      action: 'asset.update',
+      entityType: 'Asset',
+      entityId: 'asset-1',
+      companyId: 'company-1',
+    });
+    const data = tx.auditLog.create.mock.calls[0][0].data as Record<string, unknown>;
+    expect(data).not.toHaveProperty('id');
+  });
+
   it('persists many transaction-scoped audit entries with one bounded write', async () => {
     const prisma = makePrisma();
     const tx = {

@@ -73,6 +73,13 @@ import {
   isEquipmentLayout,
   type LastPostedMovement,
 } from './last-movement.js';
+import {
+  equipmentLabelSystemSlug,
+  labelFieldConfigured,
+  labelStateFromSnapshot,
+  readEquipmentLabelSnapshot,
+} from './equipment-label-rules.js';
+import type { EquipmentLabelState } from '@weavestream/shared';
 import { movementSourcesById, type MovementSourceDocument } from './movement-source.js';
 import {
   MOVEMENT_LAYOUT_SLUG,
@@ -550,6 +557,8 @@ export interface SerializedAsset {
    * Callers who cannot read movements receive null and no id or name.
    */
   lastPostedMovement?: LastPostedMovement | null;
+  /** Equipment detail only. Label marking state; omitted on lists/clients. */
+  labelState?: EquipmentLabelState;
 }
 
 type LayoutWithFields = AssetLayout & { fields: AssetField[] };
@@ -739,6 +748,10 @@ interface UpdateOptions {
    * would otherwise receive a value meant for the old one: refuse instead.
    */
   fieldIds?: Record<string, string>;
+  /** Server-only label command may write the four hidden label fields. */
+  allowEquipmentLabel?: boolean;
+  /** The label command writes its own single audit row instead of asset.update. */
+  suppressAudit?: boolean;
 }
 
 @Injectable()
@@ -1231,6 +1244,20 @@ export class AssetsService {
     }
     await this.attachMovementSources(companyId, [serialized]);
     await this.attachLastPostedMovement(actor, companyId, serialized);
+    if (
+      isEquipmentLayout(asset.assetLayout.slug) &&
+      actor.role !== 'CLIENT_USER'
+    ) {
+      const liveSlugs = asset.assetLayout.fields
+        .filter((field) => field.archivedAt === null)
+        .map((field) => field.slug);
+      const snapshot = readEquipmentLabelSnapshot(serialized.fieldValues);
+      serialized.labelState = labelStateFromSnapshot(
+        snapshot,
+        asset.updatedAt.toISOString(),
+        labelFieldConfigured(liveSlugs),
+      );
+    }
     return serialized;
   }
 
@@ -1383,7 +1410,10 @@ export class AssetsService {
     const layout = await this.loadLayout(input.assetLayoutId, tx);
     if (layout.archivedAt)
       throw new BadRequestException('Cannot create assets on an archived layout');
-    const systemSlug = systemFieldSlug(input.fieldValues) ?? equipmentPointerSlug(input.fieldValues);
+    const systemSlug =
+      systemFieldSlug(input.fieldValues) ??
+      equipmentPointerSlug(input.fieldValues) ??
+      equipmentLabelSystemSlug(input.fieldValues);
     if (systemSlug) {
       throw new BadRequestException(`"${systemSlug}" is a system field and cannot be set by the client.`);
     }
@@ -1500,6 +1530,27 @@ export class AssetsService {
     return (await this.applyUpdate(actor, companyId, id, input, meta, tx, options))!;
   }
 
+  /**
+   * Label command write inside the caller's transaction. The label service
+   * owns the single audit row for the transition, so the generic asset.update
+   * row is suppressed; the version row, search update and field validation
+   * still happen in the same transaction.
+   */
+  async updateWithinLabel(
+    tx: Prisma.TransactionClient,
+    actor: AuthedUser,
+    companyId: string,
+    id: string,
+    input: UpdateAssetInput,
+    meta: AuditMeta,
+  ): Promise<void> {
+    await this.applyUpdate(actor, companyId, id, input, meta, tx, {
+      allowEquipmentLabel: true,
+      suppressAudit: true,
+      changeReason: 'equipment label',
+    });
+  }
+
   private async applyUpdate(
     actor: AuthedUser,
     companyId: string,
@@ -1522,7 +1573,10 @@ export class AssetsService {
       throw new BadRequestException('Cannot edit an archived asset — restore it first.');
     const blocked = movementMutationBlock(existing.postingState);
     if (blocked) throw new ForbiddenException(blocked);
-    const systemSlug = systemFieldSlug(input.fieldValues) ?? equipmentPointerSlug(input.fieldValues);
+    const systemSlug =
+      systemFieldSlug(input.fieldValues) ??
+      equipmentPointerSlug(input.fieldValues) ??
+      (options?.allowEquipmentLabel ? null : equipmentLabelSystemSlug(input.fieldValues));
     if (systemSlug) {
       throw new BadRequestException(`"${systemSlug}" is a system field and cannot be set by the client.`);
     }
@@ -1648,6 +1702,7 @@ export class AssetsService {
       }
     });
 
+    if (options?.suppressAudit) return null;
     const entry: AuditEntry = {
       actorId: actor.id,
       action: 'asset.update',
@@ -4270,6 +4325,10 @@ export class AssetsService {
       }
 
       const raw = fieldFilters[slug]!;
+      if (slug === 'label_status' && this.isUnmarkedLabelFilter(fields, raw)) {
+        clauses.push(await this.unmarkedLabelClause(companyId, fields.map((f) => f.id)));
+        continue;
+      }
       const references = fields.filter((f) => f.fieldType === 'ASSET_REFERENCE');
       const filterable = fields.filter(
         (f) => f.fieldType === 'ASSET_REFERENCE' || FILTERABLE_FIELD_TYPES.has(f.fieldType),
@@ -4315,6 +4374,48 @@ export class AssetsService {
       clauses.push({ id: { in: rows.map((r) => r.asset_id) } });
     }
     return clauses;
+  }
+
+  /**
+   * The `label_status = unmarked` filter also finds older cards that have no
+   * field value at all. Empty/missing status means "not marked".
+   */
+  private isUnmarkedLabelFilter(fields: AssetField[], raw: string): boolean {
+    const value = raw.trim().toLowerCase();
+    return fields.some(
+      (field) =>
+        field.fieldType === 'DROPDOWN' &&
+        choiceOptions((field.options as Record<string, unknown> | null) ?? {}).some(
+          (choice) =>
+            choice.slug === 'unmarked' &&
+            (value === 'unmarked' || choice.label.trim().toLowerCase() === value),
+        ),
+    );
+  }
+
+  private async unmarkedLabelClause(
+    companyId: string,
+    fieldIds: string[],
+  ): Promise<Prisma.AssetWhereInput> {
+    const rows = await this.prisma.$queryRaw<Array<{ asset_id: string }>>(Prisma.sql`
+      SELECT a.id AS asset_id
+      FROM assets a
+      WHERE a.company_id = ${companyId}::uuid
+        AND a.asset_layout_id IN (
+          SELECT DISTINCT af.asset_layout_id
+          FROM asset_fields af
+          WHERE af.id = ANY(${fieldIds}::uuid[])
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM asset_field_values v
+          WHERE v.company_id = a.company_id
+            AND v.asset_id = a.id
+            AND v.asset_field_id = ANY(${fieldIds}::uuid[])
+            AND jsonb_typeof(v.value) = 'string'
+            AND lower(trim(v.value #>> '{}')) NOT IN ('', 'unmarked')
+        )
+    `);
+    return { id: { in: rows.map((row) => row.asset_id) } };
   }
 
   /** Assets whose linked field is non-empty, or everyone else when `empty`. */

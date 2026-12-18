@@ -27,7 +27,9 @@ import { FieldTypesModule } from './field-types/field-types.module.js';
 import { AssetLayoutsModule } from './asset-layouts/asset-layouts.module.js';
 import { TagsModule } from './tags/tags.module.js';
 import { AssetsModule } from './assets/assets.module.js';
+import { EquipmentIdentityModule } from './equipment-registry/equipment-identity.module.js';
 import { ActsModule } from './acts/acts.module.js';
+import { InventoryModule } from './inventory/inventory.controller.js';
 import { RelationsModule } from './relations/relations.module.js';
 import { StorageModule } from './storage/storage.module.js';
 import { UploadsModule } from './uploads/uploads.module.js';
@@ -153,7 +155,9 @@ import { httpSerializers } from './common/http-log-serializers.js';
     AssetLayoutsModule,
     TagsModule,
     AssetsModule,
+    EquipmentIdentityModule,
     ActsModule,
+    InventoryModule,
     RelationsModule,
     StorageModule,
     UploadsModule,

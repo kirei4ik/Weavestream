@@ -9,10 +9,11 @@ import type {
 import { LayoutAssetsTable } from './layout-assets-table';
 import { TimezoneProvider } from '../../lib/timezone-context';
 import { ToastProvider } from '../ui';
-import { downloadApiFile } from '../../lib/api';
+import { apiFetch, downloadApiFile } from '../../lib/api';
 
 jest.mock('../../lib/api', () => ({
   downloadApiFile: jest.fn(async () => ({ ok: true, truncated: false })),
+  apiFetch: jest.fn(),
 }));
 
 const push = jest.fn();
@@ -330,6 +331,85 @@ describe('LayoutAssetsTable filters', () => {
   });
 });
 
+describe('LayoutAssetsTable column header filters', () => {
+  const tagsField: LayoutFieldSummary = {
+    ...urlField,
+    id: 'f-tags',
+    name: 'Labels',
+    slug: 'labels',
+    fieldType: 'TAGS',
+    position: 3,
+    showInTable: true,
+  };
+
+  beforeEach(() => {
+    push.mockClear();
+    replace.mockClear();
+    window.localStorage.clear();
+  });
+
+  function renderServerList(
+    fieldFilters: Record<string, string>,
+    fields: LayoutFieldSummary[] = [urlField, tagsField],
+  ) {
+    render(
+      <ToastProvider>
+        <LayoutAssetsTable
+          basePath="/admin/companies/co-1"
+          layout={{ ...layout, fields }}
+          rows={[makeRow('a-1', 'Alpha', 'https://old.example')]}
+          searchTerms={['dell']}
+          includeArchived={false}
+          canManage={false}
+          serverList={{
+            viewerId: 'user-1',
+            companyId: 'co-1',
+            fieldFilters,
+            presenceFilters: {},
+            sort: null,
+            columnSlugs: [],
+          }}
+        />
+      </ToastProvider>,
+    );
+  }
+
+  it('filters one visible column without dropping search, another filter, or inventing a cursor', () => {
+    renderServerList({ site: 'hq', 'admin-url': 'https://old.example' });
+    push.mockClear();
+    const header = screen.getByRole('columnheader', { name: /Admin URL/ });
+    expect(within(header).queryByRole('button', { name: /Фильтр столбца Labels/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Фильтр столбца Labels/ })).toBeNull();
+
+    fireEvent.click(within(header).getByRole('button', { name: 'Admin URL' }));
+    const sorted = String(push.mock.calls.at(-1)?.[0]);
+    expect(sorted).toContain('sort=admin-url');
+    expect(sorted).toContain('dir=asc');
+    expect(sorted).toContain('field.site=hq');
+    expect(sorted).not.toContain('cursor');
+
+    fireEvent.click(within(header).getByRole('button', { name: 'Фильтр столбца Admin URL, задан' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Значение' }), {
+      target: { value: 'https://a.example' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Применить' }));
+    const applied = String(push.mock.calls.at(-1)?.[0]);
+    expect(applied).toContain('q=dell');
+    expect(applied).toContain('field.site=hq');
+    expect(applied).toContain('field.admin-url=https%3A%2F%2Fa.example');
+    expect(applied).not.toContain('cursor');
+    expect(screen.getByText('site: hq')).toBeInTheDocument();
+
+    fireEvent.click(within(header).getByRole('button', { name: 'Фильтр столбца Admin URL, задан' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Сбросить' }));
+    const cleared = String(push.mock.calls.at(-1)?.[0]);
+    expect(cleared).toContain('field.site=hq');
+    expect(cleared).toContain('q=dell');
+    expect(cleared).not.toContain('field.admin-url');
+    expect(cleared).not.toContain('cursor');
+  });
+});
+
 describe('LayoutAssetsTable DATETIME sorting', () => {
   // Issue #98 review: a zone-less value is wall-clock time and an instant
   // shows in the viewer's zone, so the sort must follow the displayed time.
@@ -474,5 +554,176 @@ describe('LayoutAssetsTable CSV export', () => {
     renderTable([], { exportCompanyId: 'co-1', searchTerms: ['missing'] });
     fireEvent.click(screen.getByRole('button', { name: 'Export' }));
     expect(screen.getByRole('menuitem', { name: 'Visible columns (CSV)' })).toBeDisabled();
+  });
+});
+
+describe('LayoutAssetsTable bulk selection', () => {
+  const fetchMock = apiFetch as jest.Mock;
+  const serverList = {
+    viewerId: 'user-1',
+    companyId: 'co-1',
+    fieldFilters: {} as Record<string, string>,
+    presenceFilters: {} as Record<string, 'empty' | 'filled'>,
+    sort: null,
+    columnSlugs: [] as string[],
+  };
+
+  function renderAdmin(
+    rows: AssetSummary[],
+    overrides: { canManage?: boolean; searchTerms?: string[]; layoutId?: string } = {},
+  ) {
+    return render(
+      <ToastProvider>
+        <LayoutAssetsTable
+          basePath="/admin/companies/co-1"
+          layout={{ ...layout, id: overrides.layoutId ?? layout.id }}
+          rows={rows}
+          searchTerms={overrides.searchTerms ?? []}
+          includeArchived={false}
+          canManage={overrides.canManage ?? false}
+          exportCompanyId="co-1"
+          serverList={serverList}
+        />
+      </ToastProvider>,
+    );
+  }
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    window.open = jest.fn();
+  });
+
+  it('hides selection on the portal list', () => {
+    renderTable([makeRow('a-1', 'Alpha', 'example.com')]);
+    expect(screen.queryByRole('button', { name: 'Select' })).toBeNull();
+  });
+
+  it('selects with the mouse and the keyboard, then clears', () => {
+    renderAdmin([makeRow('a-1', 'Alpha', 'example.com'), makeRow('a-2', 'Beta', 'example.com')]);
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Alpha' }));
+    const beta = screen.getByRole('checkbox', { name: 'Select Beta' });
+    beta.focus();
+    fireEvent.keyDown(beta, { key: ' ' });
+    expect(screen.getByRole('region', { name: 'Bulk actions' })).toHaveTextContent('2 selected');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(screen.queryByRole('region', { name: 'Bulk actions' })).toBeNull();
+  });
+
+  it('keeps archive, restore and delete behind write access', () => {
+    const archived = { ...makeRow('a-2', 'Beta', 'example.com'), archivedAt: '2026-07-03T00:00:00.000Z' };
+    renderAdmin([makeRow('a-1', 'Alpha', 'example.com'), archived], { canManage: false });
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible' }));
+    expect(screen.getByRole('button', { name: 'Печать этикеток' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Copy to…' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete forever' })).toBeNull();
+  });
+
+  it('archives only the visible checked ids', async () => {
+    fetchMock.mockResolvedValue({ ok: true, data: { ok: ['a-1'], failed: [] } });
+    const hidden = makeRow('a-2', 'Hidden', 'example.com');
+    const { rerender } = renderAdmin([makeRow('a-1', 'Alpha', 'example.com'), hidden], { canManage: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible' }));
+
+    rerender(
+      <ToastProvider>
+        <LayoutAssetsTable
+          basePath="/admin/companies/co-1"
+          layout={layout}
+          rows={[makeRow('a-1', 'Alpha', 'example.com')]}
+          searchTerms={['alpha']}
+          includeArchived={false}
+          canManage
+          exportCompanyId="co-1"
+          serverList={serverList}
+        />
+      </ToastProvider>,
+    );
+    expect(screen.queryByRole('region', { name: 'Bulk actions' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Alpha' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Archive' }));
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [path, init] = fetchMock.mock.calls[0] as [string, { body: string }];
+    expect(path).toBe('/companies/co-1/assets/bulk/archive');
+    expect(JSON.parse(init.body)).toEqual({ ids: ['a-1'] });
+    expect(screen.queryByRole('region', { name: 'Bulk actions' })).toBeNull();
+  });
+
+  it('prints the visible checked ids and resets when the tag filter changes', () => {
+    const tagField: LayoutFieldSummary = {
+      ...urlField,
+      id: 'f-tags',
+      name: 'Tags',
+      slug: 'tags',
+      fieldType: 'TAGS',
+      position: 2,
+      showInTable: false,
+    };
+    const alpha = makeRow('a-1', 'Alpha', 'example.com');
+    alpha.fieldValues = { ...alpha.fieldValues, tags: [{ id: 't-1', name: 'Prod' }] };
+    const beta = makeRow('a-2', 'Beta', 'example.com');
+    render(
+      <ToastProvider>
+        <LayoutAssetsTable
+          basePath="/admin/companies/co-1"
+          layout={{ ...layout, fields: [urlField, tagField] }}
+          rows={[alpha, beta]}
+          searchTerms={[]}
+          includeArchived={false}
+          canManage={false}
+          serverList={serverList}
+        />
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Печать этикеток' }));
+    expect(window.open).toHaveBeenCalledWith(
+      '/admin/companies/co-1/assets/labels?ids=a-1%2Ca-2&auto=1',
+      '_blank',
+      'noopener,noreferrer',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Filter by tag/ }));
+    fireEvent.click(screen.getByRole('option', { name: 'Prod' }));
+    expect(screen.queryByRole('region', { name: 'Bulk actions' })).toBeNull();
+    expect(screen.queryByText('Beta')).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Alpha' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Печать этикеток' }));
+    expect(window.open).toHaveBeenLastCalledWith(
+      '/admin/companies/co-1/assets/labels?ids=a-1&auto=1',
+      '_blank',
+      'noopener,noreferrer',
+    );
+  });
+
+  it('shows a checkbox on the phone card', () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: true,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+      onchange: null,
+    })) as unknown as typeof window.matchMedia;
+    try {
+      renderAdmin([makeRow('a-1', 'Alpha', '   ')]);
+      fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+      expect(screen.getByRole('checkbox', { name: 'Select Alpha' })).toBeInTheDocument();
+      expect(screen.queryByRole('columnheader')).toBeNull();
+    } finally {
+      window.matchMedia = original;
+    }
   });
 });

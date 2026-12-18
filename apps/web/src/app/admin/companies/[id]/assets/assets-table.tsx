@@ -11,7 +11,7 @@ import type {
   LayoutSummary,
   PasswordSummary,
 } from '@weavestream/shared';
-import { BULK_ASSET_IDS_MAX, canShowInTable, FILTERABLE_FIELD_TYPES, problemMessage } from '@weavestream/shared';
+import { BULK_ASSET_IDS_MAX, canShowInTable, problemMessage } from '@weavestream/shared';
 import { runInBatches } from './bulk-batches';
 import {
   Btn,
@@ -42,7 +42,14 @@ import {
   visibleColumnIds,
   type AssetColumnPrefs,
 } from '../../../../../lib/asset-column-prefs';
-import { AssetColumnsButton, AssetFiltersButton } from '../../../../../components/assets/asset-list-controls';
+import { columnFilterAside } from '../../../../../components/assets/asset-column-filter';
+import {
+  AssetColumnsButton,
+  AssetFiltersButton,
+  fieldFilterChange,
+  fieldFilterClear,
+  isServerFilterableField,
+} from '../../../../../components/assets/asset-list-controls';
 
 /**
  * Interactive asset list. URL is the source of truth; every filter
@@ -107,6 +114,8 @@ export function AssetsTable({
     [layouts, layoutId],
   );
   const offeredFields = useMemo(() => {
+    // No layout: only slugs with one signature on every layout. A mixed
+    // status (or any other conflicting field) is not a column and not a filter.
     const source = activeLayout
       ? activeLayout.fields
       : sharedTabularFields(layouts);
@@ -627,16 +636,11 @@ export function AssetsTable({
         />
         <AssetFiltersButton
           companyId={companyId}
-          fields={offeredFields.filter(
-            (field) => field.fieldType === 'ASSET_REFERENCE' || FILTERABLE_FIELD_TYPES.has(field.fieldType),
-          )}
+          fields={offeredFields.filter((field) => isServerFilterableField(field))}
           active={Object.keys(fieldFilters).length + Object.keys(presenceFilters).length > 0}
-          onApply={(draft) => {
-            if (draft.op === 'eq') pushParams({ [`field.${draft.slug}`]: draft.value.trim(), [`op.${draft.slug}`]: null });
-            else pushParams({ [`op.${draft.slug}`]: draft.op, [`field.${draft.slug}`]: null });
-          }}
+          onApply={(draft) => pushParams(fieldFilterChange(draft))}
           onClear={() => {
-            const next: Record<string, null> = {};
+            const next: Record<string, string | null> = { cursor: null };
             for (const slug of Object.keys(fieldFilters)) next[`field.${slug}`] = null;
             for (const slug of Object.keys(presenceFilters)) next[`op.${slug}`] = null;
             pushParams(next);
@@ -757,6 +761,10 @@ export function AssetsTable({
                 .filter((field): field is LayoutFieldSummary => Boolean(field)),
               visibleIds: new Set(visibleColumnIds(columnPrefs, columnAllowed, ['name'])),
               widths: columnPrefs.widths,
+              fieldFilters,
+              presenceFilters,
+              onApplyFilter: (draft) => pushParams(fieldFilterChange(draft)),
+              onClearFilter: (slug) => pushParams(fieldFilterClear(slug)),
             })}
             rows={visibleRows}
             sort={
@@ -1152,6 +1160,10 @@ function assetColumns({
   extraFields,
   visibleIds,
   widths,
+  fieldFilters,
+  presenceFilters,
+  onApplyFilter,
+  onClearFilter,
 }: {
   companyId: string;
   selectionMode: boolean;
@@ -1163,6 +1175,10 @@ function assetColumns({
   extraFields: LayoutFieldSummary[];
   visibleIds: Set<string>;
   widths: Record<string, number>;
+  fieldFilters: Record<string, string>;
+  presenceFilters: Record<string, 'empty' | 'filled'>;
+  onApplyFilter: (draft: { slug: string; op: 'eq' | 'empty' | 'filled'; value: string }) => void;
+  onClearFilter: (slug: string) => void;
 }): DataColumn<AssetSummary>[] {
   const selectColumn: DataColumn<AssetSummary> | null = selectionMode
     ? {
@@ -1318,6 +1334,14 @@ function assetColumns({
   const fieldColumns: DataColumn<AssetSummary>[] = extraFields.map((field) => ({
     id: `field:${field.slug}`,
     header: field.name,
+    headerAside: columnFilterAside({
+      companyId,
+      field,
+      fieldFilters,
+      presenceFilters,
+      onApply: onApplyFilter,
+      onClear: onClearFilter,
+    }),
     width: widths[`field:${field.slug}`] ?? 200,
     sortable: fieldSortable(field),
     sortValue: fieldSortable(field)

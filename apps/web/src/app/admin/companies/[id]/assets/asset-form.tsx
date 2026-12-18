@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import {
   FIELD_TYPE_CATALOG,
+  LABEL_FIELD_SLUGS,
   formatDateTime,
   optionalHttpUrlError,
   problemMessage,
@@ -59,6 +60,7 @@ export function AssetForm({
   initialName,
   initialValues,
   onPickLayout,
+  cancelHref,
   externalSource,
   syncedFieldIds,
   lastSyncedAt,
@@ -72,6 +74,8 @@ export function AssetForm({
   initialValues?: Record<string, unknown>;
   /** When provided (create mode), renders a "Change layout" affordance. */
   onPickLayout?: () => void;
+  /** Where Cancel returns when the form was opened from a specific card. */
+  cancelHref?: string;
   /**
    * Phase 11 — sync provenance. When set, the form decorates fields
    * the integration is currently authoritative for so the operator
@@ -87,7 +91,14 @@ export function AssetForm({
   const toast = useToast();
   const term = useTerm();
   const activeFields = useMemo(
-    () => layout.fields.filter((f) => !f.archivedAt).sort((a, b) => a.position - b.position),
+    () =>
+      layout.fields
+        .filter(
+          (f) =>
+            !f.archivedAt &&
+            !(LABEL_FIELD_SLUGS as readonly string[]).includes(f.slug),
+        )
+        .sort((a, b) => a.position - b.position),
     [layout.fields],
   );
   const primaryField = activeFields.find((f) => f.isPrimary) ?? activeFields[0];
@@ -255,6 +266,8 @@ export function AssetForm({
               onClick={() => {
                 if (mode === 'edit' && assetId) {
                   router.push(`/admin/companies/${companyId}/assets/${assetId}`);
+                } else if (cancelHref) {
+                  router.push(cancelHref);
                 } else {
                   router.push(`/admin/companies/${companyId}/assets`);
                 }

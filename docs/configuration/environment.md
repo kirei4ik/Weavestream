@@ -42,6 +42,19 @@ For local development, `compose.build.yml` publishes Postgres on `5434` and Redi
 | `API_URL` | `https://docs.example.com/api` | Public API origin. Must be reachable from browsers. |
 | `NODE_ENV` | `production` | `development` enables verbose errors and disables some hardening. |
 
+## Equipment Identity Registry
+
+The optional equipment registry is a separate internal service. The API uses it to confirm equipment identities; the web service uses it for the receiver and label printing. Configure both consumers consistently. None of these variables belongs in a browser bundle. Missing or unreachable registry configuration disables confirmation; it must not be interpreted as an available number.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `EQUIPMENT_REGISTRY_URL` | Unset | Internal registry origin, reachable only by the server-side API and web services. Do not publish it to the internet. |
+| `EQUIPMENT_REGISTRY_TOKEN` | Unset | Shared secret for internal requests. Supply through the deployment secret manager or untracked environment file; never through CLI arguments or browser code. |
+| `EQUIPMENT_REGISTRY_TIMEOUT_MS` | `2000` | Per-request timeout. Registry consumers parse this optional setting locally; an invalid/nonpositive value falls back to 2000 ms. |
+| `EQUIPMENT_ID_BASE_URL` | Installation-specific receiver | Public application receiver ending in `/go/equipment`. Set it explicitly for the installation before printing labels. It is not the internal registry URL. |
+
+The registry process also reads `EQUIPMENT_REGISTRY_DB` (persistent SQLite file), `EQUIPMENT_REGISTRY_HOST` (default loopback), and `EQUIPMENT_REGISTRY_PORT` (default `30310`). Back up its database or portable snapshot independently of PostgreSQL. Snapshot version 2 includes confirmation receipts in the checksum; version 1 without receipts remains importable. A checksum detects accidental inconsistency, not an authenticated signature. See `tools/equipment-registry/README.md` in the source checkout for service setup and migration rules.
+
 ## Postgres
 
 | Variable | Notes |

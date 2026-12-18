@@ -442,6 +442,27 @@ describe('URL validation', () => {
   });
 });
 
+describe('movement draft opened from a card', () => {
+  it('Cancel returns to the source equipment card without creating a record', () => {
+    render(
+      <ToastProvider>
+        <AssetForm
+          companyId="co-1"
+          companyLabel="Acme Corp"
+          layout={layoutWith({})}
+          mode="create"
+          initialValues={{ 'a-1': ['asset-9'] }}
+          cancelHref="/admin/companies/co-1/assets/asset-9"
+        />
+      </ToastProvider>,
+    );
+    // Edit mode helper assertions do not apply to a create form.
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(push).toHaveBeenCalledWith('/admin/companies/co-1/assets/asset-9');
+    expect(apiFetch).not.toHaveBeenCalled();
+  });
+});
+
 describe('per-field constraints', () => {
   it('rejects a file violating options.accept before any upload, with the joined attr on the input', async () => {
     renderForm({ accept: ['application/pdf'] });

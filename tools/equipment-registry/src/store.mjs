@@ -40,6 +40,25 @@ CREATE TABLE IF NOT EXISTS code (
 CREATE UNIQUE INDEX IF NOT EXISTS code_one_primary
   ON code (identity_id) WHERE role = 'primary';
 CREATE INDEX IF NOT EXISTS code_by_identity ON code (identity_id);
+
+-- One immutable row per real pending→verified transition. Never updated.
+-- Legacy verified rows have no receipt and stay a no-op on repeat confirm.
+CREATE TABLE IF NOT EXISTS transition_receipt (
+  id            TEXT PRIMARY KEY,
+  identity_id   TEXT NOT NULL REFERENCES identity (id),
+  code          TEXT NOT NULL,
+  company_id    TEXT NOT NULL,
+  asset_id      TEXT NOT NULL,
+  actor_user_id TEXT,
+  actor_kind    TEXT NOT NULL CHECK (actor_kind IN ('user', 'internal', 'cli')),
+  confirmed_at  TEXT NOT NULL,
+  CHECK (
+    (actor_kind = 'user' AND actor_user_id IS NOT NULL)
+    OR (actor_kind <> 'user' AND actor_user_id IS NULL)
+  )
+);
+CREATE UNIQUE INDEX IF NOT EXISTS transition_receipt_one
+  ON transition_receipt (identity_id);
 `;
 
 function isBusy(error) {

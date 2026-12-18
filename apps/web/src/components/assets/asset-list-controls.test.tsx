@@ -1,8 +1,21 @@
 /** @jest-environment jsdom */
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { LayoutFieldSummary } from '@weavestream/shared';
-import { AssetColumnsButton, AssetFiltersButton } from './asset-list-controls';
+import { apiFetch } from '../../lib/api';
+import {
+  AssetColumnsButton,
+  AssetFilterEditor,
+  AssetFiltersButton,
+  columnFilterCopy,
+  fieldFilterChange,
+  fieldFilterClear,
+  isServerFilterableField,
+} from './asset-list-controls';
+
+jest.mock('../../lib/api', () => ({
+  apiFetch: jest.fn(),
+}));
 
 const serial: LayoutFieldSummary = {
   id: 'f-serial',
@@ -74,5 +87,118 @@ describe('asset list controls', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
     fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
     expect(onClear).toHaveBeenCalled();
+  });
+
+  it('builds a single-field patch and skips types the server will not filter', () => {
+    expect(fieldFilterChange({ slug: 'serial', op: 'eq', value: ' SN-1 ' })).toEqual({
+      'field.serial': 'SN-1',
+      'op.serial': null,
+      cursor: null,
+    });
+    expect(fieldFilterClear('serial')).toEqual({
+      'field.serial': null,
+      'op.serial': null,
+      cursor: null,
+    });
+    expect(fieldFilterClear('serial')).not.toHaveProperty('field.site');
+    expect(isServerFilterableField(serial)).toBe(true);
+    expect(
+      isServerFilterableField({ ...serial, id: 'f-tags', slug: 'tags', fieldType: 'TAGS' }),
+    ).toBe(false);
+    expect(
+      isServerFilterableField({ ...serial, id: 'f-file', slug: 'file', fieldType: 'FILE' }),
+    ).toBe(false);
+    expect(
+      isServerFilterableField({ ...serial, archivedAt: '2026-01-01T00:00:00.000Z' }),
+    ).toBe(false);
+  });
+});
+
+const owner: LayoutFieldSummary = {
+  ...serial,
+  id: 'f-owner',
+  name: 'Owner',
+  slug: 'owner',
+  fieldType: 'ASSET_REFERENCE',
+  options: { targetLayoutId: 'layout-people' },
+};
+
+const fetchMock = apiFetch as jest.MockedFunction<typeof apiFetch>;
+
+async function settleSearch() {
+  await act(async () => {
+    jest.advanceTimersByTime(200);
+  });
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
+describe('linked record lookup', () => {
+  beforeEach(() => {
+    fetchMock.mockReset();
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('shows a failure instead of an empty list, then lists records after retry', async () => {
+    fetchMock
+      .mockResolvedValueOnce({ ok: false, status: 500, data: { items: [{ id: 'hidden', name: 'Hidden' }] } })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { items: [{ id: 'a-1', name: 'Alpha' }] },
+      });
+    render(
+      <AssetFilterEditor
+        companyId="c-1"
+        field={owner}
+        draft={{ slug: 'owner', op: 'eq', value: '' }}
+        onChange={jest.fn()}
+      />,
+    );
+
+    await settleSearch();
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load linked records.');
+    expect(screen.queryByRole('button', { name: 'Hidden' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await settleSearch();
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load linked records.');
+    expect(screen.queryByRole('button', { name: 'Alpha' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await settleSearch();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Alpha' })).toBeInTheDocument();
+  });
+
+  it('uses the column menu copy when a search is rejected', async () => {
+    fetchMock
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { items: [{ id: 'a-2', name: 'Бета' }] },
+      });
+    render(
+      <AssetFilterEditor
+        companyId="c-1"
+        field={owner}
+        draft={{ slug: 'owner', op: 'eq', value: '' }}
+        onChange={jest.fn()}
+        copy={columnFilterCopy}
+      />,
+    );
+
+    await settleSearch();
+    expect(screen.getByRole('alert')).toHaveTextContent('Не удалось загрузить связанные карточки.');
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+    await settleSearch();
+    expect(screen.getByRole('button', { name: 'Бета' })).toBeInTheDocument();
   });
 });

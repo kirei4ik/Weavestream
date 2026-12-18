@@ -6,33 +6,16 @@
  * Behavior:
  *   - Looks for `.env` in the current working directory first (so an
  *     app-local override wins), then walks up the directory tree to
- *     the monorepo root.
+ *     the monorepo root. The walk itself is `loadEnvFile`.
  *   - Never overrides existing `process.env` values, so Docker Compose
  *     `environment:` injections and CI variables keep priority.
  *   - Silently no-ops if no `.env` is found — production containers
  *     get their env from Compose, not from a file.
  */
-import { config } from 'dotenv';
-import { existsSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
 import { loadEnv } from '@weavestream/shared/server';
+import { loadEnvFile } from './load-env-file.js';
 
-function findEnvFile(start: string): string | null {
-  let dir = start;
-  for (let i = 0; i < 6; i++) {
-    const candidate = resolve(dir, '.env');
-    if (existsSync(candidate)) return candidate;
-    const parent = dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  return null;
-}
-
-const envPath = findEnvFile(process.cwd());
-if (envPath) {
-  config({ path: envPath, override: false });
-}
+loadEnvFile();
 
 // Run env validation at the earliest possible moment so an operator
 // sees the actionable error block (which names missing encryption keys

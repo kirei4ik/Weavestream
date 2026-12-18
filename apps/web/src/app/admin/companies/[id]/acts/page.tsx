@@ -11,8 +11,9 @@ import { LinkBtn, Panel } from '../../../../../components/ui';
 import { buildTerm } from '../../../../../lib/term';
 import { companyCrumbs } from '../../../../../lib/company-crumbs';
 import { ACT_KIND_LABELS } from '@weavestream/shared';
+import { ACT_STATUS_LABELS, actCountLabel } from './act-labels';
 
-export const metadata: Metadata = { title: 'Acts' };
+export const metadata: Metadata = { title: 'Акты' };
 
 export default async function CompanyActsPage({
   params,
@@ -27,9 +28,9 @@ export default async function CompanyActsPage({
   if (!canWriteCompany(me, company.id)) {
     return (
       <>
-        <PageHeader crumbs={companyCrumbs(term, company, { label: 'Acts' })} title="Acts" />
+        <PageHeader crumbs={companyCrumbs(term, company, { label: 'Акты' })} title="Акты" />
         <PageBody>
-          <Panel title="Acts">You cannot view acts in this company.</Panel>
+          <Panel title="Акты">Вы не можете просматривать акты этой компании.</Panel>
         </PageBody>
       </>
     );
@@ -38,17 +39,17 @@ export default async function CompanyActsPage({
   return (
     <>
       <PageHeader
-        crumbs={companyCrumbs(term, company, { label: 'Acts' })}
-        title="Acts"
-        description="Draft documents. Saving a draft does not move equipment."
-        actions={<LinkBtn href={`${base}/acts/new`} kind="primary">New act</LinkBtn>}
+        crumbs={companyCrumbs(term, company, { label: 'Акты' })}
+        title="Акты"
+        description="Черновики. Сохранение черновика не перемещает оборудование."
+        actions={<LinkBtn href={`${base}/acts/new`} kind="primary">Новый акт</LinkBtn>}
       />
       <PageBody>
-        <Panel title={`${acts.length} act${acts.length === 1 ? '' : 's'}`} noPad>
+        <Panel title={actCountLabel(acts.length)} noPad>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
             <thead>
               <tr>
-                {['Number', 'When', 'Kind', 'Lines', 'Status'].map((label) => (
+                {['Номер', 'Дата', 'Вид', 'Строк', 'Статус'].map((label) => (
                   <th key={label} style={{ textAlign: 'left', padding: '8px 12px', color: 'var(--muted)' }}>{label}</th>
                 ))}
               </tr>
@@ -62,7 +63,7 @@ export default async function CompanyActsPage({
                   <td style={{ padding: '8px 12px' }}>{act.eventAt.slice(0, 16).replace('T', ' ')}</td>
                   <td style={{ padding: '8px 12px' }}>{ACT_KIND_LABELS[act.kind]}</td>
                   <td style={{ padding: '8px 12px' }}>{act.itemCount}</td>
-                  <td style={{ padding: '8px 12px' }}>{act.status}</td>
+                  <td style={{ padding: '8px 12px' }}>{ACT_STATUS_LABELS[act.status]}</td>
                 </tr>
               ))}
             </tbody>

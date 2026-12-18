@@ -1702,7 +1702,7 @@ describe('AssetsService interactive identity writes', () => {
   const meta = { ip: '127.0.0.1', userAgent: 'jest' };
 
   it('maps a lost create race on the identity indexes to the ExternalIdTaken 409', async () => {
-    const { service, prisma, tx } = setup();
+    const { service, tx } = setup();
     tx.asset.create.mockRejectedValue(
       Object.assign(new Error('Unique constraint failed'), { code: 'P2002' }),
     );
@@ -1726,7 +1726,10 @@ describe('AssetsService interactive identity writes', () => {
     });
 
     // The pre-check ran and passed — the 409 came from the index backstop.
-    expect(prisma.asset.findFirst).toHaveBeenCalled();
+    expect(tx.asset.findFirst).toHaveBeenCalledWith({
+      where: { companyId: ids.company, externalId: 'org-1:devices:edge-01', externalSource: 'breeze' },
+      select: { id: true },
+    });
   });
 });
 

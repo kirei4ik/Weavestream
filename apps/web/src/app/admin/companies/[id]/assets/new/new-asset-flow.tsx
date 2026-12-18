@@ -27,11 +27,15 @@ export function NewAssetFlow({
   companyName,
   layouts,
   initialLayout,
+  initialValues,
+  cancelHref,
 }: {
   companyId: string;
   companyName: string;
   layouts: LayoutSummary[];
   initialLayout: LayoutSummary | null;
+  initialValues?: Record<string, unknown>;
+  cancelHref?: string;
 }) {
   const router = useRouter();
   const term = useTerm();
@@ -204,6 +208,8 @@ export function NewAssetFlow({
       companyLabel={companyName}
       layout={chosen}
       mode="create"
+      initialValues={chosen.id === initialLayout?.id ? initialValues : undefined}
+      cancelHref={cancelHref}
       onPickLayout={() => {
         setChosen(null);
         router.replace(`/admin/companies/${companyId}/assets/new`);

@@ -13,6 +13,30 @@ All notable changes to Weavestream are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Added
+
+- **QR inventory rounds.** Operators with write access can count equipment by location, resume their own round and review missing, unexpected and mismatched devices without changing asset records.
+
+- **Equipment cards record label marking.** The six equipment layouts gain hidden `label_status`, `printed_at`, `applied_at` and `label_actor` fields (new installs and the `equipment-setup` wizard). Explicit card commands confirm printing, applying and the need for replacement with a server date, the signed-in user and one audit row; preview or PDF does not confirm printing, repeated confirmation is idempotent, and stale card versions or read-only users are refused. Filtering `field.label_status=unmarked` also finds legacy cards with no value. Opening a card after QR sign-in writes nothing; applying requires a separate explicit button.
+- **A movement draft can be started from an equipment card.** The card menu opens the existing movement form prefilled with the device, current employee and location. Cancel creates no record; saving and posting stay on the shared task 06 command with its version and state checks.
+- **Acts follow the agreed operation rules and transfers pick only the sender's equipment.** Acts of kind «Выдача», «Возврат», «Передача», «Перемещение» and «Списание» post their equipment changes by kind: issue assigns the recipient without moving the location, return clears the owner, transfer assigns the new owner and moves to «Куда» (per-line location overrides the global one), movement changes only the location after checking «Откуда», and write-off clears the owner and sets the written-off status without assigning the receiver. Transfer drafts and QR scans accept only equipment assigned to «Сдал», and the equipment picker filters by that sender on the server. Migration `0107_act_item_destination` adds the optional per-line destination column; existing acts read unchanged.
+- **A phone can add equipment to a saved act draft.** A 15-minute QR session requires the same signed-in account on both devices and checks company permissions for every append. The desktop form stays read-only while scanning; repeated scans do not duplicate lines, and manual code entry remains available if the camera cannot be used.
+- **The `equipment-setup` CLI wizard prepares standard equipment layouts and fields.** It diagnoses existing configuration, shows the global impact of its plan and asks before applying it. Repeated runs preserve existing fields and numbers; newly added fields are hidden from client users. It does not allocate inventory numbers, confirm devices in bulk or install infrastructure.
+- **New act drafts receive a server-assigned number on first save.** Per-company UTC-year counters issue `ACT-YYYY-NNNNNN` atomically, and client keys make create retries idempotent. Numbers are read-only in the web UI; legacy API clients retain their explicit-number compatibility.
+- **Staff can confirm an equipment number from its card.** The server checks the current card and registry without exposing its token. Confirmation receipts commit with the registry transition and allow an interrupted audit projection to be recovered without reassigning the number. Client users and programmatic principals cannot use this operation.
+- **Act forms use Russian labels and searchable participant pickers.** Participant lists close after selection; equipment searches as the user types and supports adding several items without a separate Find action. Operations without automatic posting explain that limitation.
+- **Equipment lists can filter from column headers.** Visible field columns offer the same server-side conditions as the shared filter panel, with separate sorting controls. Active conditions remain in the URL and filter chips; hidden columns and phone layouts retain the shared panel.
+- **Type lists can select rows and run the same bulk actions as All assets.** Selection is cleared when the search, tag, archive or field filter changes. Archive, restore and delete stay behind write access. Print and copy send only the ids still visible. The portal list has no selection bar.
+- **Label printing can use a 50×30 mm roll profile.** Each sticker is one page of that size, with a 22 mm square QR and a 2 mm margin. The browser print dialog is the PDF. A physical sample was not checked.
+- **A4 label sheets can start at a chosen cell on the first page only.** Earlier cells stay empty, the next page starts at cell 1, and the offset is not stored. Values outside 1…N are refused. Print at 100% without headers or footers.
+
+### Fixed
+
+- **Authenticated entry pages respect a custom session-cookie name after sign-in and MFA.** Home, admin, profile, portal and access-pending gates use `SESSION_COOKIE_NAME` instead of a hard-coded default; the home-to-admin regression covers both default and custom names. Existing server-side authentication, role checks and MFA enforcement remain unchanged.
+- **Act scanning accepts the receiver links produced by label printing.** The configured origin includes its port, Unicode code segments are decoded once, and source-path traversal, extra parameters and foreign origins are rejected without fetching the scanned URL.
+- **Asset-reference and linked-record filter searches distinguish failures from empty results.** Failed searches show an error and retry action instead of silently clearing the list; stale participant results cannot be selected while a newer search is pending or failed.
+- **Act form requests recover from network failures.** Saving, posting and equipment searches clear their busy state and report failures; equipment pagination only uses a cursor from its matching search.
+
 ## [1.16.1] - 2026-12-13
 
 ### Fixed

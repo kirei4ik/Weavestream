@@ -1,4 +1,11 @@
-import { planPosting, statusCodesFor, type EquipmentState, type MovementFacts } from './movement-rules.js';
+import {
+  planActPosting,
+  planPosting,
+  statusCodesFor,
+  writtenOffCodeFor,
+  type EquipmentState,
+  type MovementFacts,
+} from './movement-rules.js';
 
 function equipment(over: Partial<EquipmentState> = {}): EquipmentState {
   return {
@@ -115,5 +122,173 @@ describe('planPosting', () => {
     expect(
       planPosting(equipment({ employeeId: 'emp-a' }), movement({ previousUserId: null })).ok,
     ).toBe(false);
+  });
+});
+
+
+describe('planActPosting (owner decisions ws-2ah.15)', () => {
+  function actEquipment(over: Partial<EquipmentState> = {}): EquipmentState {
+    return {
+      layoutSlug: 'computer',
+      archived: false,
+      statusChoices: ['v1', 'v2', 'v6'],
+      status: 'v2',
+      employeeId: null,
+      locationId: 'loc-stock',
+      usageType: 'work',
+      ...over,
+    };
+  }
+
+  function actMovement(over: Partial<MovementFacts & { kind: string }> = {}): MovementFacts {
+    return {
+      kind: 'v2',
+      previousUserId: null,
+      nextUserId: 'emp-next',
+      originId: null,
+      destinationId: null,
+      ...over,
+    };
+  }
+
+  it('issues to the recipient, sets in-use, and leaves the location unchanged', () => {
+    const plan = planActPosting(
+      actEquipment(),
+      actMovement({
+        nextUserId: 'emp-next',
+        destinationId: 'loc-other',
+        previousUserId: 'emp-issuer-not-owner',
+      }),
+    );
+    expect(plan).toEqual({
+      ok: true,
+      changes: { employee: 'emp-next', status: 'v1' },
+    });
+  });
+
+  it('returns equipment: clears the owner, sets in-stock, leaves the location unchanged', () => {
+    const plan = planActPosting(
+      actEquipment({ status: 'v1', employeeId: 'emp-a', locationId: 'loc-desk' }),
+      actMovement({
+        kind: 'v3',
+        previousUserId: 'emp-a',
+        nextUserId: 'emp-clerk',
+        destinationId: 'loc-stock',
+      }),
+    );
+    expect(plan).toEqual({
+      ok: true,
+      changes: { employee: null, status: 'v2' },
+    });
+    expect(
+      planActPosting(
+        actEquipment({ status: 'v1', employeeId: 'emp-a' }),
+        actMovement({ kind: 'v3', previousUserId: 'emp-b' }),
+      ).ok,
+    ).toBe(false);
+  });
+
+  it('transfers to a new owner and applies the effective destination', () => {
+    const plan = planActPosting(
+      actEquipment({ status: 'v1', employeeId: 'emp-a', locationId: 'loc-desk' }),
+      actMovement({
+        kind: 'v4',
+        previousUserId: 'emp-a',
+        nextUserId: 'emp-b',
+        destinationId: 'loc-cabinet',
+      }),
+    );
+    expect(plan).toEqual({
+      ok: true,
+      changes: { employee: 'emp-b', status: 'v1', location: 'loc-cabinet' },
+    });
+    expect(
+      planActPosting(
+        actEquipment({ status: 'v1', employeeId: 'emp-a' }),
+        actMovement({
+          kind: 'v4',
+          previousUserId: 'emp-a',
+          nextUserId: 'emp-b',
+          destinationId: null,
+        }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      planActPosting(
+        actEquipment({ status: 'v1', employeeId: 'emp-a' }),
+        actMovement({
+          kind: 'v4',
+          previousUserId: 'emp-other',
+          nextUserId: 'emp-b',
+          destinationId: 'loc-cabinet',
+        }),
+      ).ok,
+    ).toBe(false);
+  });
+
+  it('moves only the location when origin matches and destination differs', () => {
+    const plan = planActPosting(
+      actEquipment({ status: 'v1', employeeId: 'emp-a', locationId: 'loc-desk' }),
+      actMovement({ kind: 'opt_5', originId: 'loc-desk', destinationId: 'loc-cabinet' }),
+    );
+    expect(plan).toEqual({
+      ok: true,
+      changes: { employee: 'emp-a', location: 'loc-cabinet' },
+    });
+    expect(
+      planActPosting(
+        actEquipment({ locationId: 'loc-desk' }),
+        actMovement({ kind: 'opt_5', originId: 'loc-other', destinationId: 'loc-cabinet' }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      planActPosting(
+        actEquipment({ locationId: 'loc-desk' }),
+        actMovement({ kind: 'opt_5', originId: 'loc-desk', destinationId: 'loc-desk' }),
+      ).ok,
+    ).toBe(false);
+  });
+
+  it('writes off equipment from the current owner without assigning it to the receiver', () => {
+    expect(writtenOffCodeFor('office')).toBe('opt_6');
+    expect(writtenOffCodeFor('computer')).toBe('v6');
+    const plan = planActPosting(
+      actEquipment({
+        status: 'v1',
+        employeeId: 'emp-a',
+        locationId: 'loc-desk',
+        statusChoices: ['v1', 'v2', 'v6'],
+      }),
+      actMovement({
+        kind: 'v7',
+        previousUserId: 'emp-a',
+        nextUserId: 'emp-clerk',
+        destinationId: 'loc-other',
+      }),
+    );
+    expect(plan).toEqual({
+      ok: true,
+      changes: { employee: null, status: 'v6' },
+    });
+    expect(
+      planActPosting(
+        actEquipment({ status: 'v1', employeeId: 'emp-a' }),
+        actMovement({ kind: 'v7', previousUserId: 'emp-b' }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      planActPosting(
+        actEquipment({ status: 'v1', employeeId: 'emp-a', statusChoices: ['v1', 'v2'] }),
+        actMovement({ kind: 'v7', previousUserId: 'emp-a' }),
+      ).ok,
+    ).toBe(false);
+  });
+
+  it('keeps v1, v5, v6 manual even for act posting', () => {
+    for (const kind of ['v1', 'v5', 'v6']) {
+      const plan = planActPosting(actEquipment(), actMovement({ kind }));
+      expect(plan.ok).toBe(false);
+      if (!plan.ok) expect(plan.status).toBe(409);
+    }
   });
 });

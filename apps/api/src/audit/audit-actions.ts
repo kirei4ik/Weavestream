@@ -171,10 +171,16 @@ export const AUDIT_ACTIONS = {
     dismiss: 'expiration.dismiss',
     restore: 'expiration.restore',
   },
+  inventory: { start: 'inventory.start', scan: 'inventory.scan', finish: 'inventory.finish' },
   act: {
     create: 'act.create',
     update: 'act.update',
     post: 'act.post',
+    // ws-af2: phone scan sessions. By reference only — the sessionId is an
+    // opaque locator, never a token, so there is nothing sensitive to omit.
+    scanSessionCreate: 'act.scan_session.create',
+    scanSessionRevoke: 'act.scan_session.revoke',
+    scanAppend: 'act.scan_append',
   },
   asset: {
     create: 'asset.create',
@@ -197,6 +203,14 @@ export const AUDIT_ACTIONS = {
     versionRedacted: 'asset.version.redacted',
     // Retention prune of old versions by the CLI (after = counts only).
     versionsPruned: 'asset.versions.pruned',
+    // Inventory number confirmed in the external registry. The audit row
+    // id is the registry transition receipt. after = { code, state }.
+    equipmentConfirm: 'asset.equipment.confirm',
+    // Explicit label marking commands. before/after carry the label state
+    // (status, printed/applied timestamps, confirmedBy name), never a secret.
+    labelPrinted: 'asset.label.printed',
+    labelApplied: 'asset.label.applied',
+    labelReplacement: 'asset.label.replacement',
   },
   article: {
     create: 'article.create',

@@ -15,6 +15,7 @@ const METHODS = {
   alias: 'POST',
   retire: 'POST',
   resolve: 'GET',
+  status: 'GET',
   export: 'GET',
   import: 'POST',
   routing: 'GET',
@@ -125,6 +126,13 @@ export function createRegistryServer({ registry, token, log = () => {} }) {
         case 'GET by-target':
           status = 200;
           return json(res, status, registry.byTarget({
+            companyId: url.searchParams.get('companyId') ?? '',
+            assetId: url.searchParams.get('assetId') ?? '',
+          }));
+        case 'GET status':
+          status = 200;
+          return json(res, status, registry.status({
+            code: url.searchParams.get('code') ?? '',
             companyId: url.searchParams.get('companyId') ?? '',
             assetId: url.searchParams.get('assetId') ?? '',
           }));

@@ -12,7 +12,15 @@ import {
 } from '../../../../../../../lib/api-config';
 import { lookupAssetCodes, normalizeEquipmentCode } from '../../../../../../../lib/equipment-registry-client';
 import { qrSvgPath } from '../../../../../../../lib/qr-svg';
-import { EquipmentLabel, LABEL_PRINT_CSS, LABEL_VARIANTS, parseLabelVariant } from '../../../../../../../components/assets/equipment-label';
+import {
+  EquipmentLabel,
+  LABEL_PRINT_CSS,
+  LABEL_PROFILE_50X30,
+  LABEL_VARIANTS,
+  label50x30Fits,
+  parseLabelVariant,
+  rollLabelCss,
+} from '../../../../../../../components/assets/equipment-label';
 import { LabelPrintButton } from './print-button';
 
 export const dynamic = 'force-dynamic';
@@ -32,7 +40,7 @@ const EQUIPMENT_LAYOUT_SLUGS = new Set(['computer', 'office', 'peripheral', 'ser
 
 type PageProps = {
   params: Promise<{ id: string; assetId: string }>;
-  searchParams: Promise<{ auto?: string; variant?: string }>;
+  searchParams: Promise<{ auto?: string; variant?: string; profile?: string }>;
 };
 
 function problemText(value: unknown): string | null {
@@ -62,8 +70,9 @@ function LabelUnavailable({ companyId, assetId, reason }: { companyId: string; a
 
 export default async function EquipmentLabelPage({ params, searchParams }: PageProps) {
   const { id: companyId, assetId } = await params;
-  const { auto, variant: variantParam } = await searchParams;
+  const { auto, variant: variantParam, profile } = await searchParams;
   const variant = parseLabelVariant(variantParam);
+  const roll50 = profile === LABEL_PROFILE_50X30.id;
 
   // Session and asset access are checked before anything else: `getAsset`
   // calls the API with this session's cookie, so a revoked operator gets the
@@ -126,19 +135,42 @@ export default async function EquipmentLabelPage({ params, searchParams }: PageP
   const brand = problemText(asset.fieldValues['brand']);
   const model = problemText(asset.fieldValues['model']);
   const modelLine = [brand, model].filter(Boolean).join(' ');
+  if (roll50 && !label50x30Fits()) {
+    return (
+      <LabelUnavailable
+        companyId={companyId}
+        assetId={assetId}
+        reason="Профиль 50×30 мм не помещает квадратный QR с полями. Печать остановлена."
+      />
+    );
+  }
+  const back = `/admin/companies/${companyId}/assets/${assetId}/label`;
 
   return (
     <main className="label-page">
       <style>{LABEL_PRINT_CSS}</style>
+      {roll50 && <style>{rollLabelCss(LABEL_PROFILE_50X30)}</style>}
       <div className="label-toolbar no-print">
         <LabelPrintButton auto={auto === '1'} />
         <Link href={`/admin/companies/${companyId}/assets/${assetId}`}>К карточке</Link>
+        <span className="label-sheet-toggle no-print">
+          Формат:{' '}
+          <Link href={`${back}?auto=1${variant === 'full' ? '' : `&variant=${variant}`}`} style={{ fontWeight: roll50 ? 400 : 700, marginRight: 8 }}>
+            60×40
+          </Link>
+          <Link
+            href={`${back}?auto=1&profile=50x30${variant === 'full' ? '' : `&variant=${variant}`}`}
+            style={{ fontWeight: roll50 ? 700 : 400, marginRight: 8 }}
+          >
+            50×30 мм
+          </Link>
+        </span>
         <span className="label-variants no-print">
           Состав:{' '}
           {LABEL_VARIANTS.map((option) => (
             <Link
               key={option.id}
-              href={`/admin/companies/${companyId}/assets/${assetId}/label?auto=1${option.id === variant ? '' : `&variant=${option.id}`}`}
+              href={`${back}?auto=1${roll50 ? '&profile=50x30' : ''}${option.id === variant ? '' : `&variant=${option.id}`}`}
               style={{ fontWeight: option.id === variant ? 700 : 400, marginRight: 8 }}
             >
               {option.label}
@@ -154,6 +186,7 @@ export default async function EquipmentLabelPage({ params, searchParams }: PageP
         qr={qr}
         qrValue={qrValue}
         variant={variant}
+        frame={roll50 ? 'roll' : undefined}
       />
     </main>
   );

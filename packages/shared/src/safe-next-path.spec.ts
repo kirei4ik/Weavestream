@@ -84,6 +84,22 @@ describe('equipment return path', () => {
     },
   );
 
+  it('accepts the act scan page for its three uuids', () => {
+    const raw = '/admin/companies/0d2b1111-2222-4333-8444-555566667777/acts/1c2d3333-4444-4555-8666-777788889999/scan/9a8b7777-6666-4555-8444-333322221111';
+    expect(safeNextPath(raw)).toBe(raw);
+    expect(nextQuery(raw)).toBe(`?next=${encodeURIComponent(raw)}`);
+  });
+
+  it.each([
+    '/admin/companies/0d2b1111-2222-4333-8444-555566667777/acts/1c2d3333-4444-4555-8666-777788889999/scan/9a8b7777-6666-4555-8444-333322221111?x=1',
+    '/admin/companies/0d2b1111-2222-4333-8444-555566667777/acts/1c2d3333-4444-4555-8666-777788889999/scan/not-a-uuid',
+    '/admin/companies/0d2b1111-2222-4333-8444-555566667777/acts/1c2d3333-4444-4555-8666-777788889999/scan',
+    '/admin/companies/0d2b1111-2222-4333-8444-555566667777/acts/1c2d3333-4444-4555-8666-777788889999/scan/9a8b7777-6666-4555-8444-333322221111/extra',
+    '/admin/companies/0d2b1111-2222-4333-8444-555566667777/assets/1c2d3333-4444-4555-8666-777788889999/scan/9a8b7777-6666-4555-8444-333322221111',
+  ])('rejects the malformed scan path %s', (raw) => {
+    expect(safeNextPath(raw)).toBeNull();
+  });
+
   it.each([
     '/go/equipment/../admin',
     '/go/equipment/IT-00042/../../admin',

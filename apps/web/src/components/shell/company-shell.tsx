@@ -189,6 +189,9 @@ export function CompanyShell({
               },
             ]
           : []),
+        ...(isAdmin && canAccessAdminShell(me) && canWriteCompany(me, company.id)
+          ? [{ id: 'inventory', label: 'Инвентаризация', icon: 'box' as const, href: `${base}/inventory` }]
+          : []),
         ...(showActs
           ? [
               {

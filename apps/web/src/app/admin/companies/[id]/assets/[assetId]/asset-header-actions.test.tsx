@@ -38,6 +38,7 @@ const asset = {
   externalSource: null as string | null,
   isStarred: false,
 };
+const movementHref = '/admin/companies/c1/assets/new?layout=layout-move&prefillFrom=asset-1';
 
 function open() {
   fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
@@ -143,6 +144,42 @@ describe('AssetHeaderActions', () => {
     open();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Star' }));
     expect(toggleStar).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers the prefilled movement draft from an active equipment card only to a writer', () => {
+    const { rerender } = render(
+      <AssetHeaderActions companyId="c1" asset={asset} manage movementDraftHref={movementHref} />,
+    );
+    open();
+    expect(screen.getByRole('menuitem', { name: 'Оформить перемещение' })).toHaveAttribute(
+      'href',
+      movementHref,
+    );
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    rerender(
+      <AssetHeaderActions companyId="c1" asset={asset} manage={false} movementDraftHref={movementHref} />,
+    );
+    open();
+    expect(
+      screen.queryByRole('menuitem', { name: 'Оформить перемещение' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('does not offer a movement draft for an archived card', () => {
+    archived = true;
+    render(
+      <AssetHeaderActions
+        companyId="c1"
+        asset={{ ...asset, archivedAt: '2026-08-01T00:00:00.000Z' }}
+        manage
+        movementDraftHref={movementHref}
+      />,
+    );
+    open();
+    expect(
+      screen.queryByRole('menuitem', { name: 'Оформить перемещение' }),
+    ).not.toBeInTheDocument();
   });
 
   it('carries no attention dot — nothing it hides needs review', () => {

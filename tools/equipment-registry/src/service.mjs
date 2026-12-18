@@ -5,7 +5,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { normalizeCode } from './normalize.mjs';
 import { readAll, withWriteTransaction } from './store.mjs';
 
-export const SNAPSHOT_VERSION = 1;
+/** Current backup format. Version 1 snapshots have no receipts and keep the old checksum. */
+export const SNAPSHOT_VERSION = 2;
+const SNAPSHOT_VERSION_V1 = 1;
 
 export class RegistryError extends Error {
   constructor(code, message, status = 400) {
@@ -36,6 +38,59 @@ function requireTarget(companyId, assetId) {
     throw new RegistryError('invalid_target', 'assetId is required.', 400);
   }
   return { companyId, assetId };
+}
+
+const ACTOR_KINDS = new Set(['user', 'internal', 'cli']);
+
+/** Who performed the transition. Omitted means an internal caller (the CLI included, unless it says otherwise). */
+function requireActor(actor) {
+  if (actor == null) return { actorKind: 'internal', actorUserId: null };
+  if (typeof actor !== 'object') {
+    throw new RegistryError('invalid_actor', 'actor must be an object.', 400);
+  }
+  if (!ACTOR_KINDS.has(actor.kind)) {
+    throw new RegistryError('invalid_actor', 'actor.kind is not supported.', 400);
+  }
+  if (actor.kind === 'user') {
+    const userId = typeof actor.userId === 'string' ? actor.userId.toLowerCase() : '';
+    if (!UUID_PATTERN.test(userId)) {
+      throw new RegistryError('invalid_actor', 'actor.userId must be a UUID.', 400);
+    }
+    return { actorKind: 'user', actorUserId: userId };
+  }
+  if (actor.userId != null) {
+    throw new RegistryError('invalid_actor', 'Only a user actor carries userId.', 400);
+  }
+  return { actorKind: actor.kind, actorUserId: null };
+}
+
+function receiptByIdentity(db, identityId) {
+  return db
+    .prepare(
+      `SELECT id, code, company_id AS companyId, asset_id AS assetId,
+              actor_user_id AS actorUserId, actor_kind AS actorKind, confirmed_at AS confirmedAt
+         FROM transition_receipt WHERE identity_id = ?`,
+    )
+    .get(identityId);
+}
+
+/** Receipt for this target only. A mismatched row is withheld, never rewritten. */
+function matchingReceipt(db, identityId, target) {
+  const row = receiptByIdentity(db, identityId);
+  if (!row || row.companyId !== target.companyId || row.assetId !== target.assetId) return null;
+  return {
+    id: row.id,
+    code: row.code,
+    companyId: row.companyId,
+    assetId: row.assetId,
+    actorUserId: row.actorUserId,
+    actorKind: row.actorKind,
+    confirmedAt: row.confirmedAt,
+  };
+}
+
+function codeRole(db, key) {
+  return db.prepare('SELECT role FROM code WHERE key = ?').get(key)?.role ?? null;
 }
 
 function identityByCode(db, key) {
@@ -130,9 +185,10 @@ export class EquipmentRegistry {
    * one is a conflict, not a redirect. Changing targets is a migration and
    * goes through import only.
    */
-  confirm({ code, companyId, assetId } = {}) {
+  confirm({ code, companyId, assetId, actor } = {}) {
     const key = requireNormalized(code);
     const target = requireTarget(companyId, assetId);
+    const receiptActor = requireActor(actor);
     return withWriteTransaction(this.db, () => {
       const identity = identityByCode(this.db, key);
       if (!identity) throw new RegistryError('unknown_code', 'Unknown equipment code.', 404);
@@ -144,17 +200,66 @@ export class EquipmentRegistry {
         throw new RegistryError('target_mismatch', 'The code is bound to a different target.', 409);
       }
       if (identity.state === 'verified') {
-        return publicIdentity(this.db, identity.id);
+        return {
+          ...publicIdentity(this.db, identity.id),
+          changed: false,
+          receipt: matchingReceipt(this.db, identity.id, target),
+        };
       }
       const now = isoNow();
+      const receiptId = randomUUID();
       this.db
-        .prepare("UPDATE identity SET state = 'verified', company_id = ?, asset_id = ?, updated_at = ? WHERE id = ?")
+        .prepare("UPDATE identity SET state = 'verified', company_id = ?, asset_id = ?, updated_at = ? WHERE id = ? AND state = 'pending'")
         .run(target.companyId, target.assetId, now, identity.id);
       this.db
         .prepare("UPDATE code SET published_at = ? WHERE identity_id = ? AND role = 'primary' AND published_at IS NULL")
         .run(now, identity.id);
-      return publicIdentity(this.db, identity.id);
+      this.db
+        .prepare(
+          `INSERT INTO transition_receipt (
+             id, identity_id, code, company_id, asset_id, actor_user_id, actor_kind, confirmed_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          receiptId,
+          identity.id,
+          key,
+          target.companyId,
+          target.assetId,
+          receiptActor.actorUserId,
+          receiptActor.actorKind,
+          now,
+        );
+      return {
+        ...publicIdentity(this.db, identity.id),
+        changed: true,
+        receipt: matchingReceipt(this.db, identity.id, target),
+      };
     });
+  }
+
+  /**
+   * Relation of one code to one target. `receipt` is returned only for a
+   * verified pair that matches; conflict, pending and missing carry none,
+   * and a retired device is conflict even when the target matches.
+   */
+  status({ code, companyId, assetId } = {}) {
+    const key = requireNormalized(code);
+    const target = requireTarget(companyId, assetId);
+    const identity = identityByCode(this.db, key);
+    if (!identity) return { relation: 'missing', primary: false, receipt: null };
+    if (identity.state === 'retired') return { relation: 'conflict', primary: false, receipt: null };
+    const stored = identity.companyId && identity.assetId ? { companyId: identity.companyId, assetId: identity.assetId } : null;
+    if (stored && (stored.companyId !== target.companyId || stored.assetId !== target.assetId)) {
+      return { relation: 'conflict', primary: false, receipt: null };
+    }
+    if (identity.state === 'pending') return { relation: 'pending', primary: false, receipt: null };
+    if (identity.state !== 'verified') return { relation: 'conflict', primary: false, receipt: null };
+    return {
+      relation: 'verified',
+      primary: codeRole(this.db, key) === 'primary',
+      receipt: matchingReceipt(this.db, identity.id, target),
+    };
   }
 
   /**
@@ -270,13 +375,19 @@ export class EquipmentRegistry {
         publishedAt: entry.publishedAt ?? null,
       }));
     }
-    const snapshot = {
+    const receipts = readAll(
+      this.db,
+      `SELECT id, identity_id AS identityId, code, company_id AS companyId, asset_id AS assetId,
+              actor_user_id AS actorUserId, actor_kind AS actorKind, confirmed_at AS confirmedAt
+         FROM transition_receipt ORDER BY id`,
+    );
+    return {
       version: SNAPSHOT_VERSION,
       generatedAt: isoNow(),
       identities,
-      checksum: snapshotChecksum(identities),
+      receipts,
+      checksum: snapshotChecksum(identities, receipts),
     };
-    return snapshot;
   }
 
   /**
@@ -290,12 +401,13 @@ export class EquipmentRegistry {
     if (mode !== 'replace') {
       throw new RegistryError('invalid_mode', 'Only mode "replace" is supported.', 400);
     }
-    const identities = validateSnapshot(snapshot);
+    const { identities, receipts } = validateSnapshot(snapshot);
     if (identities.length === 0 && !allowEmpty) {
       throw new RegistryError('empty_snapshot', 'Refusing to replace the registry with an empty snapshot.', 400);
     }
     const now = isoNow();
     withWriteTransaction(this.db, () => {
+      this.db.exec('DELETE FROM transition_receipt');
       this.db.exec('DELETE FROM code');
       this.db.exec('DELETE FROM identity');
       const insertIdentity = this.db.prepare(
@@ -318,6 +430,23 @@ export class EquipmentRegistry {
           insertCode.run(entry.code, identity.id, entry.role, entry.reservedAt ?? now, entry.publishedAt ?? null);
         }
       }
+      const insertReceipt = this.db.prepare(
+        `INSERT INTO transition_receipt (
+           id, identity_id, code, company_id, asset_id, actor_user_id, actor_kind, confirmed_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const receipt of receipts) {
+        insertReceipt.run(
+          receipt.id,
+          receipt.identityId,
+          receipt.code,
+          receipt.companyId,
+          receipt.assetId,
+          receipt.actorUserId,
+          receipt.actorKind,
+          receipt.confirmedAt,
+        );
+      }
     });
     return { imported: identities.length, codes: identities.reduce((sum, item) => sum + item.codes.length, 0) };
   }
@@ -335,8 +464,8 @@ export class EquipmentRegistry {
   }
 }
 
-function snapshotChecksum(identities) {
-  const canonical = identities
+function canonicalIdentities(identities) {
+  return identities
     .map((identity) => ({
       id: identity.id,
       state: identity.state,
@@ -354,7 +483,41 @@ function snapshotChecksum(identities) {
         })),
     }))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
+}
+
+/**
+ * Integrity checksum, not a signature. Version 1 is the identities array
+ * alone, so an old backup still matches. Version 2 covers identities and
+ * receipts. A caller who can recompute the digest can change the file;
+ * import still rejects a v2 body with no checksum and any forbidden shape.
+ */
+export function snapshotChecksum(identities, receipts) {
+  const canonical = canonicalIdentities(identities);
+  if (receipts == null) {
+    return createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
+  }
+  const receiptCanonical = [...receipts]
+    .map((row) => ({
+      id: row.id,
+      identityId: row.identityId,
+      code: row.code,
+      companyId: row.companyId,
+      assetId: row.assetId,
+      actorUserId: row.actorUserId ?? null,
+      actorKind: row.actorKind,
+      confirmedAt: row.confirmedAt,
+    }))
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return createHash('sha256')
+    .update(JSON.stringify({ identities: canonical, receipts: receiptCanonical }))
+    .digest('hex');
+}
+
+function canonicalInstant(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return null;
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString() !== value) return null;
+  return value;
 }
 
 function validateSnapshot(snapshot) {
@@ -362,7 +525,17 @@ function validateSnapshot(snapshot) {
     throw new RegistryError(code, message, 400);
   };
   if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) fail('Snapshot must be an object.');
-  if (snapshot.version !== SNAPSHOT_VERSION) fail(`Unsupported snapshot version (expected ${SNAPSHOT_VERSION}).`);
+  if (snapshot.version !== SNAPSHOT_VERSION && snapshot.version !== SNAPSHOT_VERSION_V1) {
+    fail(`Unsupported snapshot version (expected ${SNAPSHOT_VERSION}).`);
+  }
+  // A v1 checksum covers identities only. Receipts on that version would
+  // not be authenticated, so they are refused rather than imported.
+  if (snapshot.version === SNAPSHOT_VERSION_V1 && snapshot.receipts != null) {
+    fail('Snapshot version 1 cannot carry receipts.');
+  }
+  if (snapshot.version === SNAPSHOT_VERSION && !Array.isArray(snapshot.receipts)) {
+    fail('Snapshot version 2 requires a receipts array.');
+  }
   if (!Array.isArray(snapshot.identities)) fail('Snapshot has no identities array.');
   const ids = new Set();
   const keys = new Set();
@@ -407,10 +580,72 @@ function validateSnapshot(snapshot) {
       codes,
     };
   });
-  if (snapshot.checksum !== undefined && snapshot.checksum !== null) {
+  const receipts = snapshot.version === SNAPSHOT_VERSION ? validateReceipts(snapshot.receipts, identities) : [];
+  if (snapshot.version === SNAPSHOT_VERSION) {
+    if (typeof snapshot.checksum !== 'string' || snapshot.checksum !== snapshotChecksum(identities, receipts)) {
+      fail('Snapshot checksum does not match its contents.', 'snapshot_checksum');
+    }
+  } else if (snapshot.checksum !== undefined && snapshot.checksum !== null) {
     if (typeof snapshot.checksum !== 'string' || snapshot.checksum !== snapshotChecksum(identities)) {
       fail('Snapshot checksum does not match its contents.', 'snapshot_checksum');
     }
   }
-  return identities;
+  return { identities, receipts };
+}
+
+function validateReceipts(rows, identities) {
+  const fail = (message) => {
+    throw new RegistryError('invalid_snapshot', message, 400);
+  };
+  const byId = new Map(identities.map((identity) => [identity.id, identity]));
+  const seenIdentity = new Set();
+  const seenReceipt = new Set();
+  return rows.map((row) => {
+    if (!row || typeof row !== 'object') fail('Receipt must be an object.');
+    if (typeof row.id !== 'string' || !UUID_PATTERN.test(row.id)) fail('Receipt id must be a UUID.');
+    if (seenReceipt.has(row.id)) fail('Duplicate receipt id.');
+    seenReceipt.add(row.id);
+    if (typeof row.identityId !== 'string' || !byId.has(row.identityId)) fail('Receipt names an unknown identity.');
+    if (seenIdentity.has(row.identityId)) fail('An identity has two transition receipts.');
+    seenIdentity.add(row.identityId);
+    const identity = byId.get(row.identityId);
+    // Retirement keeps the historical receipt. Pending never has one.
+    if (identity.state !== 'verified' && identity.state !== 'retired') {
+      fail('A receipt requires a verified or retired identity.');
+    }
+    const code = normalizeCode(row.code);
+    if (!code || code !== row.code || !identity.codes.some((entry) => entry.code === code)) {
+      fail('Receipt code is not on its identity.');
+    }
+    // The receipt records the target at confirmation. A later migration may
+    // move the identity; the receipt stays on the original target.
+    if (typeof row.companyId !== 'string' || !row.companyId.trim() || row.companyId.length > 128) {
+      fail('Receipt companyId is required.');
+    }
+    if (typeof row.assetId !== 'string' || !row.assetId.trim() || row.assetId.length > 128) {
+      fail('Receipt assetId is required.');
+    }
+    if (row.actorKind !== 'user' && row.actorKind !== 'internal' && row.actorKind !== 'cli') {
+      fail('Receipt actor is not supported.');
+    }
+    let actorUserId = null;
+    if (row.actorKind === 'user') {
+      if (typeof row.actorUserId !== 'string' || !UUID_PATTERN.test(row.actorUserId)) fail('Receipt user id must be a UUID.');
+      actorUserId = row.actorUserId;
+    } else if (row.actorUserId != null) {
+      fail('Only a user receipt carries a user id.');
+    }
+    const confirmedAt = canonicalInstant(row.confirmedAt);
+    if (!confirmedAt) fail('Receipt confirmedAt must be an ISO instant.');
+    return {
+      id: row.id,
+      identityId: row.identityId,
+      code,
+      companyId: row.companyId,
+      assetId: row.assetId,
+      actorUserId,
+      actorKind: row.actorKind,
+      confirmedAt,
+    };
+  });
 }

@@ -2,6 +2,7 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { getMe } from '../../lib/server-api/auth';
+import { SESSION_COOKIE_NAME } from '../../lib/api-config';
 import { canAccessAdminShell, isOperator } from '../../lib/roles';
 
 /**
@@ -23,7 +24,7 @@ import { canAccessAdminShell, isOperator } from '../../lib/roles';
  */
 export default async function AdminLayout({ children }: { children: ReactNode }) {
   const cookieStore = await cookies();
-  if (!cookieStore.get('ws_session')) redirect('/login');
+  if (!cookieStore.get(SESSION_COOKIE_NAME)) redirect('/login');
 
   const me = await getMe();
   if (!me) redirect('/login');

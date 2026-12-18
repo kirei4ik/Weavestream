@@ -5,6 +5,7 @@ import React from 'react';
 import { requireMe } from '../../../../../../lib/server-api/auth';
 import { getSettings } from '../../../../../../lib/server-api/settings';
 import { getCompanyDetail } from '../../../../../../lib/server-api/companies';
+import { getActiveLayouts } from '../../../../../../lib/server-api/layouts';
 import { getAsset } from '../../../../../../lib/server-api/assets';
 import {
   forMetadata,
@@ -27,6 +28,8 @@ import { AssetDetailView } from '../../../../../../components/assets/asset-detai
 import { AssetChatContext } from '../../../../../../components/chat-panel/asset-chat-context';
 import { SidebarActive } from '../../../../../../components/shell/sidebar-active';
 import { AssetHeaderActions } from './asset-header-actions';
+import { EquipmentConfirm } from './equipment-confirm';
+import { EquipmentLabelPanel } from './equipment-label-panel';
 import { AssetVersionHistoryPanel } from './asset-version-history-panel';
 import {
   ProvenanceBadge,
@@ -37,6 +40,8 @@ import { getEffectiveTimezone } from '../../../../../../lib/date-format';
 import { formatDateTime, passwordAccessForCompany } from '@weavestream/shared';
 import { IntegrationSections } from '../../../../../../components/integrations/integration-sections';
 import { assetSourcesLabel } from '../../../../../../lib/asset-sources';
+import { EQUIPMENT_LAYOUT_SLUGS } from '@weavestream/shared';
+import { MOVEMENT_LAYOUT_SLUG, movementDraftHref } from '../movement-prefill';
 
 export async function generateMetadata({
   params,
@@ -62,14 +67,25 @@ export default async function AssetDetailPage({
   const { id: companyId, assetId } = await params;
   const me = await requireMe();
   const term = buildTerm(await getSettings());
-  const [companyRes, asset] = await Promise.all([
+  const [companyRes, asset, activeLayouts] = await Promise.all([
     getCompanyDetail(companyId),
     getAsset(companyId, assetId),
+    getActiveLayouts(),
   ]);
   const company = throwUnlessFound(companyRes, `/companies/${companyId}`);
   if (!asset) notFound();
   const manage = canWriteCompany(me, company.id);
   const timeZone = getEffectiveTimezone(me);
+  const movementLayout = activeLayouts.find(
+    (layout) => layout.slug === MOVEMENT_LAYOUT_SLUG && layout.archivedAt === null,
+  );
+  const movementHref =
+    manage &&
+    asset.archivedAt === null &&
+    (EQUIPMENT_LAYOUT_SLUGS as readonly string[]).includes(asset.layoutSlug) &&
+    movementLayout
+      ? movementDraftHref(companyId, asset.id, movementLayout.id)
+      : null;
 
   const createdBy = asset.createdByUser;
   const updatedBy = asset.updatedByUser;
@@ -109,6 +125,7 @@ export default async function AssetDetailPage({
               isStarred: asset.isStarred,
             }}
             manage={manage}
+            movementDraftHref={movementHref}
           />
         }
       />
@@ -149,6 +166,29 @@ export default async function AssetDetailPage({
           }}
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+            {me.role !== 'CLIENT_USER' && (
+              <EquipmentConfirm
+                companyId={companyId}
+                assetId={asset.id}
+                layoutSlug={asset.layoutSlug}
+                archived={asset.archivedAt != null}
+                canConfirm={manage && asset.archivedAt == null}
+              />
+            )}
+            {asset.labelState && (
+              <EquipmentLabelPanel
+                companyId={companyId}
+                assetId={asset.id}
+                inventoryNo={
+                  typeof asset.fieldValues['inventory_no'] === 'string'
+                    ? asset.fieldValues['inventory_no']
+                    : null
+                }
+                labelState={asset.labelState}
+                canManage={manage && asset.archivedAt == null}
+                archived={asset.archivedAt != null}
+              />
+            )}
             <AssetDetailView asset={asset} context={fieldContext} />
             <IntegrationSections
               sections={asset.integrationSections ?? []}

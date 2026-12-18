@@ -39,6 +39,7 @@ export function AssetHeaderActions({
   companyId,
   asset,
   manage,
+  movementDraftHref,
 }: {
   companyId: string;
   asset: {
@@ -51,6 +52,8 @@ export function AssetHeaderActions({
   };
   /** Write access to this company, derived server-side. */
   manage: boolean;
+  /** Prefilled movement draft for an equipment card; omitted when not offered. */
+  movementDraftHref?: string | null;
 }) {
   const { starred, toggle } = useStarToggle({
     entityType: 'asset',
@@ -109,6 +112,15 @@ export function AssetHeaderActions({
             >
               {starred ? 'Starred' : 'Star'}
             </MenuItem>
+            {manage && !archived && movementDraftHref && (
+              <MenuItem
+                icon={Icon.plus}
+                href={movementDraftHref}
+                onClick={close}
+              >
+                Оформить перемещение
+              </MenuItem>
+            )}
             {manage && (
               <MenuItem
                 icon={Icon.plus}
