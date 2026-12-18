@@ -13,6 +13,13 @@ ENV PNPM_HOME="/pnpm" \
     PATH="/pnpm:$PATH" \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable
+# Docker-only platform policy for install stages: emits pnpm's
+# per-command --os/--cpu/--libc so only the target platform's optional
+# native binaries are hydrated. See the script header for why the
+# repo-wide supportedArchitectures must stay cross-platform. Every stage
+# captures the flags in $args first, so a failed probe aborts the build
+# instead of silently falling back to the broad workspace policy.
+COPY docker/pnpm-platform-args.mjs /usr/local/bin/pnpm-platform-args.mjs
 
 WORKDIR /repo
 
@@ -25,7 +32,8 @@ COPY packages/db/package.json ./packages/db/
 COPY packages/shared/package.json ./packages/shared/
 COPY packages/config/package.json ./packages/config/
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
-    pnpm install --frozen-lockfile --prod=false
+    args="$(node /usr/local/bin/pnpm-platform-args.mjs)" && \
+    pnpm install --frozen-lockfile --prod=false $args
 
 # ───── build ─────
 FROM deps AS build
@@ -40,9 +48,11 @@ RUN pnpm --filter @weavestream/db prisma:generate \
  && pnpm --filter @weavestream/worker build
 
 # Prune dev deps for the runner. CI=true tells pnpm it may
-# remove/recreate node_modules non-interactively.
+# remove/recreate node_modules non-interactively. Same platform flags as
+# the deps stage above, so the prune hydrates the same single platform.
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
-    CI=true pnpm install --frozen-lockfile --prod
+    args="$(node /usr/local/bin/pnpm-platform-args.mjs)" && \
+    CI=true pnpm install --frozen-lockfile --prod $args
 
 # ───── runner ─────
 FROM node:24.22.1-alpine3.24@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS runner

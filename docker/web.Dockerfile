@@ -15,6 +15,14 @@ ENV PNPM_HOME="/pnpm" \
     PATH="/pnpm:$PATH" \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable
+# Docker-only platform policy for install stages: emits pnpm's
+# per-command --os/--cpu/--libc so only the target platform's optional
+# native binaries are hydrated. See the script header for why the
+# repo-wide supportedArchitectures must stay cross-platform. Every stage
+# captures the flags in $args first, so a failed probe aborts the build
+# instead of silently falling back to the broad workspace policy.
+COPY docker/pnpm-platform-args.mjs /usr/local/bin/pnpm-platform-args.mjs
+
 WORKDIR /repo
 
 # ───── deps ─────
@@ -25,7 +33,8 @@ COPY apps/mobile/package.json ./apps/mobile/
 COPY packages/config/package.json ./packages/config/
 COPY packages/shared/package.json ./packages/shared/
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
-    pnpm install --frozen-lockfile --prod=false
+    args="$(node /usr/local/bin/pnpm-platform-args.mjs)" && \
+    pnpm install --frozen-lockfile --prod=false $args
 
 # ───── build ─────
 FROM deps AS build
