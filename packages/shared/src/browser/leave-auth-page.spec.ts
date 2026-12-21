@@ -15,6 +15,13 @@ describe('leaveAuthPage', () => {
     expect(run(`/oauth/consent/${UID}`)).toEqual({ push: [`/oauth/consent/${UID}`], load: [] });
   });
 
+  it('loads an equipment receiver path as a document', () => {
+    expect(run('/go/equipment/IT-00042')).toEqual({
+      push: [],
+      load: ['/go/equipment/IT-00042'],
+    });
+  });
+
   it.each([null, '//evil.example', 'javascript:alert(1)', '/admin/go/halo/client/1?x'])('goes home for %j', (next) => {
     expect(run(next)).toEqual({ push: ['/'], load: [] });
   });
