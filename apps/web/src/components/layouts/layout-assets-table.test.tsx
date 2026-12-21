@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type {
   AssetSummary,
   LayoutFieldSummary,
@@ -584,34 +584,63 @@ describe('LayoutAssetsTable bulk selection', () => {
     columnSlugs: [] as string[],
   };
 
-  function renderAdmin(
+  type AdminOverrides = {
+    canManage?: boolean;
+    searchTerms?: string[];
+    layoutId?: string;
+    fields?: LayoutFieldSummary[];
+    includeArchived?: boolean;
+    fieldFilters?: Record<string, string>;
+    presenceFilters?: Record<string, 'empty' | 'filled'>;
+  };
+
+  function adminTableElement(
     rows: AssetSummary[],
-    overrides: {
-      canManage?: boolean;
-      searchTerms?: string[];
-      layoutId?: string;
-      fields?: LayoutFieldSummary[];
-    } = {},
+    overrides: AdminOverrides = {},
   ) {
-    return render(
+    return (
       <ToastProvider>
         <LayoutAssetsTable
           basePath="/admin/companies/co-1"
-          layout={{ ...layout, id: overrides.layoutId ?? layout.id, fields: overrides.fields ?? layout.fields }}
+          layout={{
+            ...layout,
+            id: overrides.layoutId ?? layout.id,
+            fields: overrides.fields ?? layout.fields,
+          }}
           rows={rows}
           searchTerms={overrides.searchTerms ?? []}
-          includeArchived={false}
+          includeArchived={overrides.includeArchived ?? false}
           canManage={overrides.canManage ?? false}
           exportCompanyId="co-1"
-          serverList={serverList}
+          serverList={{
+            ...serverList,
+            fieldFilters: overrides.fieldFilters ?? serverList.fieldFilters,
+            presenceFilters: overrides.presenceFilters ?? serverList.presenceFilters,
+          }}
         />
-      </ToastProvider>,
+      </ToastProvider>
     );
+  }
+
+  function renderAdmin(rows: AssetSummary[], overrides: AdminOverrides = {}) {
+    return render(adminTableElement(rows, overrides));
   }
 
   beforeEach(() => {
     fetchMock.mockReset();
     window.open = jest.fn();
+    if (typeof window.matchMedia !== 'function') {
+      window.matchMedia = ((query: string) => ({
+        matches: false,
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+        onchange: null,
+      })) as unknown as typeof window.matchMedia;
+    }
   });
 
   it('hides selection on the portal list', () => {
@@ -791,6 +820,356 @@ describe('LayoutAssetsTable bulk selection', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Select' }));
       expect(screen.getByRole('checkbox', { name: 'Select Alpha' })).toBeInTheDocument();
       expect(screen.queryByRole('columnheader')).toBeNull();
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
+  it('toggles row and select-all checkboxes with Enter', () => {
+    renderAdmin([
+      makeRow('a-1', 'Alpha', 'example.com'),
+      makeRow('a-2', 'Beta', 'example.com'),
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+
+    const selectAll = screen.getByRole('checkbox', { name: 'Select all visible' });
+    selectAll.focus();
+    fireEvent.keyDown(selectAll, { key: 'Enter' });
+    expect(screen.getByRole('region', { name: 'Bulk actions' })).toHaveTextContent(
+      '2 selected',
+    );
+
+    const alpha = screen.getByRole('checkbox', { name: 'Select Alpha' });
+    alpha.focus();
+    fireEvent.keyDown(alpha, { key: 'Enter' });
+    expect(screen.getByRole('region', { name: 'Bulk actions' })).toHaveTextContent(
+      '1 selected',
+    );
+  });
+
+  it('clears selection when search, archive, field, presence or layout changes', () => {
+    const rows = [makeRow('a-1', 'Alpha', 'example.com')];
+    const { rerender } = renderAdmin(rows);
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+
+    const selectAlpha = () => {
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Select Alpha' }));
+      expect(screen.getByRole('region', { name: 'Bulk actions' })).toHaveTextContent(
+        '1 selected',
+      );
+    };
+    const expectCleared = () => {
+      expect(screen.queryByRole('region', { name: 'Bulk actions' })).toBeNull();
+    };
+
+    selectAlpha();
+    rerender(adminTableElement(rows, { searchTerms: ['alpha'] }));
+    expectCleared();
+    selectAlpha();
+
+    rerender(adminTableElement(rows, { searchTerms: ['alpha'], includeArchived: true }));
+    expectCleared();
+    selectAlpha();
+
+    rerender(
+      adminTableElement(rows, {
+        searchTerms: ['alpha'],
+        includeArchived: true,
+        fieldFilters: { site: 'hq' },
+      }),
+    );
+    expectCleared();
+    selectAlpha();
+
+    rerender(
+      adminTableElement(rows, {
+        searchTerms: ['alpha'],
+        includeArchived: true,
+        fieldFilters: { site: 'hq' },
+        presenceFilters: { owner: 'filled' },
+      }),
+    );
+    expectCleared();
+    selectAlpha();
+
+    rerender(
+      adminTableElement(rows, {
+        searchTerms: ['alpha'],
+        includeArchived: true,
+        fieldFilters: { site: 'hq' },
+        presenceFilters: { owner: 'filled' },
+        layoutId: 'l-2',
+      }),
+    );
+    expectCleared();
+  });
+
+  it('tracks active and archived counts in a mixed selection', () => {
+    const archived = {
+      ...makeRow('a-2', 'Beta', 'example.com'),
+      archivedAt: '2026-07-03T00:00:00.000Z',
+    };
+    renderAdmin([makeRow('a-1', 'Alpha', 'example.com'), archived], {
+      canManage: true,
+      includeArchived: true,
+      fields: [urlField, inventoryNoField],
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible' }));
+
+    const bar = screen.getByRole('region', { name: 'Bulk actions' });
+    expect(bar).toHaveTextContent('2 selected');
+    expect(bar).toHaveTextContent(/1 active, 1 archived/);
+    expect(screen.getByRole('button', { name: 'Archive' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Restore' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Delete forever' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Copy to…' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Печать этикеток' })).toBeEnabled();
+  });
+
+  it('restores an archived row and clears the selection', async () => {
+    fetchMock.mockResolvedValue({ ok: true, data: { ok: ['a-2'], failed: [] } });
+    const archived = {
+      ...makeRow('a-2', 'Beta', 'example.com'),
+      archivedAt: '2026-07-03T00:00:00.000Z',
+    };
+    renderAdmin([makeRow('a-1', 'Alpha', 'example.com'), archived], {
+      canManage: true,
+      includeArchived: true,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Beta' }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [path, init] = fetchMock.mock.calls[0] as [string, { body: string }];
+    expect(path).toBe('/companies/co-1/assets/bulk/restore');
+    expect(JSON.parse(init.body)).toEqual({ ids: ['a-2'] });
+    expect(screen.queryByRole('region', { name: 'Bulk actions' })).toBeNull();
+    expect(screen.getByText('Restored 1 asset.')).toBeInTheDocument();
+  });
+
+  it('keeps the archived row selected when restore stops on a network error', async () => {
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+    const archived = {
+      ...makeRow('a-2', 'Beta', 'example.com'),
+      archivedAt: '2026-07-03T00:00:00.000Z',
+    };
+    renderAdmin([archived], { canManage: true, includeArchived: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Beta' }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('region', { name: 'Bulk actions' })).toHaveTextContent(
+      '1 selected',
+    );
+    expect(
+      screen.getByText('Bulk restore stopped — check your connection.'),
+    ).toBeInTheDocument();
+  });
+
+  it('confirms purge with the typed word before submitting archived ids', async () => {
+    fetchMock.mockResolvedValue({ ok: true, data: { ok: ['a-2'], failed: [] } });
+    const archived = {
+      ...makeRow('a-2', 'Beta', 'example.com'),
+      archivedAt: '2026-07-03T00:00:00.000Z',
+    };
+    renderAdmin([makeRow('a-1', 'Alpha', 'example.com'), archived], {
+      canManage: true,
+      includeArchived: true,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Beta' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete forever' }));
+    const dialog = screen.getByRole('dialog', {
+      name: 'Permanently delete 1 archived asset?',
+    });
+    const confirm = within(dialog).getByRole('button', { name: 'Delete forever' });
+    expect(confirm).toBeDisabled();
+
+    const input = within(dialog).getByPlaceholderText('delete');
+    fireEvent.change(input, { target: { value: 'delet' } });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(input, { target: { value: '  Delete  ' } });
+    expect(confirm).toBeEnabled();
+
+    await act(async () => {
+      fireEvent.click(confirm);
+    });
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [path, init] = fetchMock.mock.calls[0] as [string, { body: string }];
+    expect(path).toBe('/companies/co-1/assets/bulk/purge');
+    expect(JSON.parse(init.body)).toEqual({ ids: ['a-2'] });
+    expect(screen.queryByRole('region', { name: 'Bulk actions' })).toBeNull();
+    expect(screen.getByText('Deleted 1 asset.')).toBeInTheDocument();
+  });
+
+  it('keeps the archived row selected when purge is blocked by step-up', async () => {
+    fetchMock.mockResolvedValue({
+      ok: false,
+      status: 403,
+      data: null,
+      problem: {
+        title: 'Re-authentication required',
+        code: 'step_up_required',
+        factor: 'password',
+      },
+      stepUpCancelled: true,
+    });
+    const archived = {
+      ...makeRow('a-2', 'Beta', 'example.com'),
+      archivedAt: '2026-07-03T00:00:00.000Z',
+    };
+    renderAdmin([archived], { canManage: true, includeArchived: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Beta' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete forever' }));
+
+    const dialog = screen.getByRole('dialog', {
+      name: 'Permanently delete 1 archived asset?',
+    });
+    fireEvent.change(within(dialog).getByPlaceholderText('delete'), {
+      target: { value: 'delete' },
+    });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete forever' }));
+    });
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('region', { name: 'Bulk actions' })).toHaveTextContent(
+      '1 selected',
+    );
+    expect(screen.getByText('Re-authentication required')).toBeInTheDocument();
+  });
+
+  it('opens Copy to… for visible selected ids and copies through the dialog', async () => {
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path.startsWith('/companies?')) {
+        return {
+          ok: true,
+          data: {
+            items: [
+              {
+                id: 'co-2',
+                name: 'Beta Corp',
+                slug: 'beta',
+                type: 'CLIENT',
+                archivedAt: null,
+              },
+            ],
+          },
+        };
+      }
+      if (path === '/companies/co-1/assets/bulk/clone') {
+        return { ok: true, data: { ok: ['a-2', 'a-3'], failed: [] } };
+      }
+      throw new Error(`Unexpected request ${path}`);
+    });
+    const alpha = makeRow('a-1', 'Alpha', 'example.com');
+    const beta = makeRow('a-2', 'Beta', 'example.com');
+    const gamma = makeRow('a-3', 'Gamma', 'example.com');
+    const { rerender } = renderAdmin([alpha, beta, gamma]);
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Alpha' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Beta' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Gamma' }));
+
+    rerender(adminTableElement([beta, gamma]));
+    expect(screen.getByRole('region', { name: 'Bulk actions' })).toHaveTextContent(
+      '1 hidden not included',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Copy to…' }));
+
+    const dialog = screen.getByRole('dialog', {
+      name: 'Copy 2 assets to a company',
+    });
+    const picker = within(dialog).getByPlaceholderText('Search for a company…');
+    fireEvent.focus(picker);
+    const option = await screen.findByRole('button', { name: /Beta Corp/ });
+    fireEvent.click(option);
+    const copy = within(dialog).getByRole('button', { name: 'Copy' });
+    expect(copy).toBeEnabled();
+
+    await act(async () => {
+      fireEvent.click(copy);
+    });
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).toBeNull(),
+    );
+    const cloneCall = fetchMock.mock.calls.find(
+      ([path]) => path === '/companies/co-1/assets/bulk/clone',
+    ) as [string, { body: string }] | undefined;
+    expect(cloneCall).toBeTruthy();
+    expect(JSON.parse(cloneCall![1].body)).toEqual({
+      targetCompanyId: 'co-2',
+      archiveOriginal: false,
+      ids: ['a-2', 'a-3'],
+    });
+    expect(screen.queryByRole('region', { name: 'Bulk actions' })).toBeNull();
+  });
+
+  it('shows label printing only while the layout inventory_no field is active', () => {
+    const archivedInventory = {
+      ...inventoryNoField,
+      archivedAt: '2026-07-01T00:00:00.000Z',
+    };
+    const rows = [makeRow('a-1', 'Alpha', 'example.com')];
+    const { rerender } = renderAdmin(rows, {
+      fields: [urlField, archivedInventory],
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Alpha' }));
+    expect(screen.queryByRole('button', { name: 'Печать этикеток' })).toBeNull();
+
+    rerender(adminTableElement(rows, { fields: [urlField, inventoryNoField] }));
+    expect(screen.getByRole('button', { name: 'Печать этикеток' })).toBeEnabled();
+
+    rerender(adminTableElement(rows, { fields: [urlField, archivedInventory] }));
+    expect(screen.queryByRole('button', { name: 'Печать этикеток' })).toBeNull();
+  });
+
+  it('archives a row selected on the phone card', async () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: true,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+      onchange: null,
+    })) as unknown as typeof window.matchMedia;
+    try {
+      fetchMock.mockResolvedValue({ ok: true, data: { ok: ['a-1'], failed: [] } });
+      renderAdmin([makeRow('a-1', 'Alpha', 'example.com')], { canManage: true });
+      fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Select Alpha' }));
+      expect(
+        screen.getByRole('region', { name: 'Bulk actions' }),
+      ).toHaveTextContent('1 selected');
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Archive' }));
+      });
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [path, init] = fetchMock.mock.calls[0] as [string, { body: string }];
+      expect(path).toBe('/companies/co-1/assets/bulk/archive');
+      expect(JSON.parse(init.body)).toEqual({ ids: ['a-1'] });
+      expect(screen.queryByRole('region', { name: 'Bulk actions' })).toBeNull();
     } finally {
       window.matchMedia = original;
     }
