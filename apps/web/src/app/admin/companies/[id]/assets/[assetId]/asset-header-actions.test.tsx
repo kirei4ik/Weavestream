@@ -51,7 +51,7 @@ beforeEach(() => {
 
 describe('AssetHeaderActions', () => {
   it('leaves one primary action in the row and folds the rest into the menu', () => {
-    render(<AssetHeaderActions companyId="c1" asset={asset} manage />);
+    render(<AssetHeaderActions companyId="c1" asset={asset} manage hasInventoryNo />);
 
     // The five-button shelf is gone: Edit plus the overflow trigger.
     expect(screen.getAllByRole('button')).toHaveLength(1);
@@ -82,6 +82,7 @@ describe('AssetHeaderActions', () => {
         companyId="c1"
         asset={{ ...asset, archivedAt: '2026-08-01T00:00:00.000Z' }}
         manage
+        hasInventoryNo
       />,
     );
 
@@ -100,7 +101,7 @@ describe('AssetHeaderActions', () => {
   });
 
   it('withholds every write action from a reader', () => {
-    render(<AssetHeaderActions companyId="c1" asset={asset} manage={false} />);
+    render(<AssetHeaderActions companyId="c1" asset={asset} manage={false} hasInventoryNo />);
 
     expect(screen.queryByRole('link', { name: /Edit/ })).not.toBeInTheDocument();
     expect(
@@ -127,6 +128,7 @@ describe('AssetHeaderActions', () => {
         companyId="c1"
         asset={{ ...asset, archivedAt: '2026-08-01T00:00:00.000Z' }}
         manage={false}
+        hasInventoryNo
       />,
     );
 
@@ -140,7 +142,7 @@ describe('AssetHeaderActions', () => {
   });
 
   it('starring from the menu does not re-issue a /me/stars read', () => {
-    render(<AssetHeaderActions companyId="c1" asset={asset} manage />);
+    render(<AssetHeaderActions companyId="c1" asset={asset} manage hasInventoryNo />);
     open();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Star' }));
     expect(toggleStar).toHaveBeenCalledTimes(1);
@@ -148,7 +150,7 @@ describe('AssetHeaderActions', () => {
 
   it('offers the prefilled movement draft from an active equipment card only to a writer', () => {
     const { rerender } = render(
-      <AssetHeaderActions companyId="c1" asset={asset} manage movementDraftHref={movementHref} />,
+      <AssetHeaderActions companyId="c1" asset={asset} manage movementDraftHref={movementHref} hasInventoryNo />,
     );
     open();
     expect(screen.getByRole('menuitem', { name: 'Оформить перемещение' })).toHaveAttribute(
@@ -158,7 +160,7 @@ describe('AssetHeaderActions', () => {
 
     fireEvent.keyDown(document, { key: 'Escape' });
     rerender(
-      <AssetHeaderActions companyId="c1" asset={asset} manage={false} movementDraftHref={movementHref} />,
+      <AssetHeaderActions companyId="c1" asset={asset} manage={false} movementDraftHref={movementHref} hasInventoryNo />,
     );
     open();
     expect(
@@ -174,6 +176,7 @@ describe('AssetHeaderActions', () => {
         asset={{ ...asset, archivedAt: '2026-08-01T00:00:00.000Z' }}
         manage
         movementDraftHref={movementHref}
+        hasInventoryNo
       />,
     );
     open();
@@ -182,8 +185,42 @@ describe('AssetHeaderActions', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('offers the QR label only when the layout has an active inventory_no field', () => {
+    const { rerender } = render(
+      <AssetHeaderActions companyId="c1" asset={asset} manage hasInventoryNo />,
+    );
+    open();
+    expect(screen.getByRole('menuitem', { name: 'Печать QR-наклейки' })).toHaveAttribute(
+      'href',
+      '/admin/companies/c1/assets/asset-1/label?auto=1',
+    );
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    rerender(<AssetHeaderActions companyId="c1" asset={asset} manage hasInventoryNo={false} />);
+    open();
+    expect(
+      screen.queryByRole('menuitem', { name: 'Печать QR-наклейки' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('does not offer the QR label for an archived card', () => {
+    archived = true;
+    render(
+      <AssetHeaderActions
+        companyId="c1"
+        asset={{ ...asset, archivedAt: '2026-08-01T00:00:00.000Z' }}
+        manage
+        hasInventoryNo
+      />,
+    );
+    open();
+    expect(
+      screen.queryByRole('menuitem', { name: 'Печать QR-наклейки' }),
+    ).not.toBeInTheDocument();
+  });
+
   it('carries no attention dot — nothing it hides needs review', () => {
-    render(<AssetHeaderActions companyId="c1" asset={asset} manage />);
+    render(<AssetHeaderActions companyId="c1" asset={asset} manage hasInventoryNo />);
     expect(
       screen.queryByRole('img', { name: 'needs attention' }),
     ).not.toBeInTheDocument();

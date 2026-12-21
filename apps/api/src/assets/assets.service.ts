@@ -21,7 +21,7 @@ import type {
   UpdateAssetInput,
   UserRole,
 } from '@weavestream/shared';
-import { ASSET_EXPORT_MAX_ROWS } from '@weavestream/shared';
+import { ASSET_EXPORT_MAX_ROWS, hasActiveInventoryNoField } from '@weavestream/shared';
 import { foldMatchValue, lockableMatchValue, tryLockIdentityAsset, tryLockIdentityKey } from './identity-lock.js';
 import { toCsv } from '../common/csv.js';
 import type { FieldType, IntegrationTargetProvenance } from '@weavestream/shared';
@@ -1245,7 +1245,7 @@ export class AssetsService {
     await this.attachMovementSources(companyId, [serialized]);
     await this.attachLastPostedMovement(actor, companyId, serialized);
     if (
-      isEquipmentLayout(asset.assetLayout.slug) &&
+      hasActiveInventoryNoField(asset.assetLayout.fields) &&
       actor.role !== 'CLIENT_USER'
     ) {
       const liveSlugs = asset.assetLayout.fields

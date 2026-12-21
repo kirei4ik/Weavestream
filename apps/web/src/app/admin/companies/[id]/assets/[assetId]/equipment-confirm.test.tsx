@@ -13,7 +13,7 @@ const fetchMock = apiFetch as jest.Mock;
 const base = {
   companyId: 'company-1',
   assetId: 'asset-1',
-  layoutSlug: 'computer',
+  hasInventoryNo: true,
   archived: false,
   canConfirm: true,
 };
@@ -37,11 +37,20 @@ beforeEach(() => {
 });
 
 describe('EquipmentConfirm', () => {
-  it('does not ask the registry for a place or an archived card', () => {
-    const { rerender } = render(<EquipmentConfirm {...base} layoutSlug="location" />);
+  it('does not ask the registry for a layout without active inventory_no or an archived card', () => {
+    const { rerender } = render(<EquipmentConfirm {...base} hasInventoryNo={false} />);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.queryByText('Инвентарный номер')).not.toBeInTheDocument();
     rerender(<EquipmentConfirm {...base} archived />);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(screen.queryByText('Инвентарный номер')).not.toBeInTheDocument();
+  });
+
+  it('works for an arbitrary layout slug when the card has the field', async () => {
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, data: identity() });
+    render(<EquipmentConfirm {...base} hasInventoryNo />);
+    expect(await screen.findByText('Номер ещё не зарезервирован')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('shows pending as distinct from a registry failure and does not treat failure as absence', async () => {

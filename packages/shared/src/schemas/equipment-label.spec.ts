@@ -1,5 +1,7 @@
 import {
   equipmentLabelStateSchema,
+  hasActiveInventoryNoField,
+  isActiveInventoryNoField,
   labelStatusLabel,
   updateEquipmentLabelSchema,
 } from './equipment-label.js';
@@ -36,5 +38,24 @@ describe('equipment label contract', () => {
     expect(labelStatusLabel('printed')).toBe('Напечатано');
     expect(labelStatusLabel('applied')).toBe('Наклеено');
     expect(labelStatusLabel('needs_replacement')).toBe('Требует замены');
+  });
+
+  it('applies to any layout with an active inventory_no field, regardless of slug', () => {
+    const active = { slug: 'inventory_no', archivedAt: null };
+    const other = { slug: 'model', archivedAt: null };
+    expect(isActiveInventoryNoField(active)).toBe(true);
+    expect(isActiveInventoryNoField({ slug: 'inventory_no', archivedAt: '2026-01-01T00:00:00.000Z' })).toBe(false);
+    expect(isActiveInventoryNoField({ slug: 'inventory_no', archivedAt: new Date('2026-01-01') })).toBe(false);
+    expect(isActiveInventoryNoField(other)).toBe(false);
+
+    expect(hasActiveInventoryNoField([other, active])).toBe(true);
+    expect(
+      hasActiveInventoryNoField({ slug: 'custom_devices', fields: [other, active] }),
+    ).toBe(true);
+    expect(hasActiveInventoryNoField({ slug: 'server', fields: [other] })).toBe(false);
+    expect(hasActiveInventoryNoField([{ slug: 'inventory_no', archivedAt: new Date() }])).toBe(false);
+    expect(hasActiveInventoryNoField([])).toBe(false);
+    expect(hasActiveInventoryNoField(null)).toBe(false);
+    expect(hasActiveInventoryNoField(undefined)).toBe(false);
   });
 });

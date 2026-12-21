@@ -21,6 +21,7 @@ import {
   parseLabelVariant,
   rollLabelCss,
 } from '../../../../../../../components/assets/equipment-label';
+import { assetHasActiveInventoryNo } from '../../../../../../../lib/inventory-no';
 import { LabelPrintButton } from './print-button';
 
 export const dynamic = 'force-dynamic';
@@ -29,14 +30,6 @@ export const metadata: Metadata = {
   title: 'QR-наклейка оборудования',
   robots: { index: false, follow: false },
 };
-
-/**
- * Layouts that carry a physical device. A label is meaningless for a movement
- * journal entry, an employee card or a location: those are never labelled, and
- * printing one would put an identifier QR on a document that has no device.
- * Kept in sync with the six equipment types in `docs/weavestream/catalog.md`.
- */
-const EQUIPMENT_LAYOUT_SLUGS = new Set(['computer', 'office', 'peripheral', 'server', 'network', 'nas']);
 
 type PageProps = {
   params: Promise<{ id: string; assetId: string }>;
@@ -84,7 +77,7 @@ export default async function EquipmentLabelPage({ params, searchParams }: PageP
   if (asset.archivedAt) {
     return <LabelUnavailable companyId={companyId} assetId={assetId} reason="Оборудование в архиве: наклейка не печатается." />;
   }
-  if (!EQUIPMENT_LAYOUT_SLUGS.has(asset.layoutSlug)) {
+  if (!assetHasActiveInventoryNo(asset)) {
     return (
       <LabelUnavailable
         companyId={companyId}

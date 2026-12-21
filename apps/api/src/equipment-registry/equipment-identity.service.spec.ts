@@ -45,7 +45,7 @@ function setup() {
     companyId: COMPANY,
     archivedAt: null,
     updatedAt: new Date(UPDATED),
-    assetLayout: { slug: 'computer' },
+    assetLayout: { slug: 'computer', fields: [{ slug: 'inventory_no', archivedAt: null }] },
   });
   const asset = { findFirst };
   const assetFieldValue = {
@@ -144,14 +144,14 @@ function setup() {
 const input = { updatedAt: UPDATED, acknowledged: true as const };
 
 describe('equipment identity confirmation', () => {
-  it('does not call the registry for an archived or non-equipment card', async () => {
+  it('does not call the registry for an archived or non-applicable layout', async () => {
     const { service, registry, asset } = setup();
     asset.findFirst.mockResolvedValueOnce({
       id: ASSET,
       companyId: COMPANY,
       archivedAt: new Date(UPDATED),
       updatedAt: new Date(UPDATED),
-      assetLayout: { slug: 'computer' },
+      assetLayout: { fields: [{ slug: 'inventory_no', archivedAt: null }] },
     });
     await expect(service.read(user(ACTOR_A), COMPANY, ASSET)).rejects.toBeInstanceOf(HttpException);
     asset.findFirst.mockResolvedValueOnce({
@@ -159,7 +159,7 @@ describe('equipment identity confirmation', () => {
       companyId: COMPANY,
       archivedAt: null,
       updatedAt: new Date(UPDATED),
-      assetLayout: { slug: 'location' },
+      assetLayout: { fields: [{ slug: 'model', archivedAt: null }] },
     });
     await expect(service.confirm(user(ACTOR_A), COMPANY, ASSET, input)).rejects.toMatchObject({
       response: expect.objectContaining({ error: 'equipment_not_applicable' }),
@@ -167,6 +167,60 @@ describe('equipment identity confirmation', () => {
     expect(registry.status).not.toHaveBeenCalled();
     expect(registry.reserve).not.toHaveBeenCalled();
     expect(registry.confirm).not.toHaveBeenCalled();
+  });
+
+  it('applies to any layout slug with an active inventory_no field', async () => {
+    const { service, registry, asset } = setup();
+    asset.findFirst.mockResolvedValue({
+      id: ASSET,
+      companyId: COMPANY,
+      archivedAt: null,
+      updatedAt: new Date(UPDATED),
+      assetLayout: {
+        slug: 'custom_devices',
+        fields: [
+          { slug: 'model', archivedAt: null },
+          { slug: 'inventory_no', archivedAt: null },
+        ],
+      },
+    });
+    await expect(service.read(user(ACTOR_A), COMPANY, ASSET)).resolves.toMatchObject({
+      state: 'missing',
+      code: 'IT-00042',
+    });
+    expect(registry.status).toHaveBeenCalledTimes(1);
+    await expect(service.confirm(user(ACTOR_A), COMPANY, ASSET, input)).resolves.toMatchObject({
+      state: 'verified',
+      printReady: true,
+    });
+    expect(registry.reserve).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses server or nas layouts without an active inventory_no field', async () => {
+    for (const slug of ['server', 'nas']) {
+      const { service, registry, asset } = setup();
+      asset.findFirst.mockResolvedValue({
+        id: ASSET,
+        companyId: COMPANY,
+        archivedAt: null,
+        updatedAt: new Date(UPDATED),
+        assetLayout: {
+          slug,
+          fields: [
+            { slug: 'inventory_no', archivedAt: new Date(UPDATED) },
+            { slug: 'model', archivedAt: null },
+          ],
+        },
+      });
+      await expect(service.read(user(ACTOR_A), COMPANY, ASSET)).rejects.toMatchObject({
+        response: expect.objectContaining({ error: 'equipment_not_applicable' }),
+      });
+      await expect(service.confirm(user(ACTOR_A), COMPANY, ASSET, input)).rejects.toMatchObject({
+        response: expect.objectContaining({ error: 'equipment_not_applicable' }),
+      });
+      expect(registry.status).not.toHaveBeenCalled();
+      expect(registry.reserve).not.toHaveBeenCalled();
+    }
   });
 
   it('reads missing, pending, verified, conflict and unavailable without reserving', async () => {
@@ -350,7 +404,7 @@ describe('equipment identity confirmation', () => {
       archivedAt: null,
       updatedAt: new Date(UPDATED),
       assetLayoutId: layoutId,
-      assetLayout: { slug: 'computer' },
+      assetLayout: { slug: 'computer', fields: [{ slug: 'inventory_no', archivedAt: null }] },
     });
     const rows = [
       { value: 'OLD-ARCHIVED', slug: 'inventory_no', archivedAt: new Date(UPDATED), assetLayoutId: layoutId },

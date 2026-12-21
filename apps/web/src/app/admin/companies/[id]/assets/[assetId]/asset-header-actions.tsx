@@ -40,6 +40,7 @@ export function AssetHeaderActions({
   asset,
   manage,
   movementDraftHref,
+  hasInventoryNo,
 }: {
   companyId: string;
   asset: {
@@ -54,6 +55,8 @@ export function AssetHeaderActions({
   manage: boolean;
   /** Prefilled movement draft for an equipment card; omitted when not offered. */
   movementDraftHref?: string | null;
+  /** The card's layout has an active `inventory_no` field. */
+  hasInventoryNo: boolean;
 }) {
   const { starred, toggle } = useStarToggle({
     entityType: 'asset',
@@ -130,7 +133,7 @@ export function AssetHeaderActions({
                 New asset
               </MenuItem>
             )}
-            {!archived && (
+            {!archived && hasInventoryNo && (
               <MenuItem icon={Icon.tag} href={`${base}/${asset.id}/label?auto=1`} onClick={close}>
                 Печать QR-наклейки
               </MenuItem>

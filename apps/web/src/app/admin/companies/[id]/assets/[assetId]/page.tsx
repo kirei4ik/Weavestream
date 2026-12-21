@@ -40,8 +40,9 @@ import { getEffectiveTimezone } from '../../../../../../lib/date-format';
 import { formatDateTime, passwordAccessForCompany } from '@weavestream/shared';
 import { IntegrationSections } from '../../../../../../components/integrations/integration-sections';
 import { assetSourcesLabel } from '../../../../../../lib/asset-sources';
-import { EQUIPMENT_LAYOUT_SLUGS } from '@weavestream/shared';
+import { EQUIPMENT_LAYOUT_SLUGS, hasActiveInventoryNoField } from '@weavestream/shared';
 import { MOVEMENT_LAYOUT_SLUG, movementDraftHref } from '../movement-prefill';
+import { assetHasActiveInventoryNo } from '../../../../../../lib/inventory-no';
 
 export async function generateMetadata({
   params,
@@ -86,6 +87,12 @@ export default async function AssetDetailPage({
     movementLayout
       ? movementDraftHref(companyId, asset.id, movementLayout.id)
       : null;
+  const cardLayout = activeLayouts.find(
+    (layout) => layout.id === asset.assetLayoutId,
+  );
+  const hasInventoryNo = cardLayout
+    ? hasActiveInventoryNoField(cardLayout.fields)
+    : assetHasActiveInventoryNo(asset);
 
   const createdBy = asset.createdByUser;
   const updatedBy = asset.updatedByUser;
@@ -126,6 +133,7 @@ export default async function AssetDetailPage({
             }}
             manage={manage}
             movementDraftHref={movementHref}
+            hasInventoryNo={hasInventoryNo}
           />
         }
       />
@@ -170,7 +178,7 @@ export default async function AssetDetailPage({
               <EquipmentConfirm
                 companyId={companyId}
                 assetId={asset.id}
-                layoutSlug={asset.layoutSlug}
+                hasInventoryNo={hasInventoryNo}
                 archived={asset.archivedAt != null}
                 canConfirm={manage && asset.archivedAt == null}
               />

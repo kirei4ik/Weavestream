@@ -11,7 +11,7 @@ import type {
   LayoutSummary,
   PasswordSummary,
 } from '@weavestream/shared';
-import { BULK_ASSET_IDS_MAX, canShowInTable, problemMessage } from '@weavestream/shared';
+import { BULK_ASSET_IDS_MAX, canShowInTable, hasActiveInventoryNoField, problemMessage } from '@weavestream/shared';
 import { runInBatches } from './bulk-batches';
 import {
   Btn,
@@ -28,6 +28,7 @@ import {
 } from '../../../../../components/ui';
 import { apiFetch } from '../../../../../lib/api';
 import { vaultLinkLabel } from '../../../../../lib/vault-link';
+import { assetHasActiveInventoryNo } from '../../../../../lib/inventory-no';
 import { LayoutFilterMenu } from '../../../../../components/layouts/layout-filter-menu';
 import { TagFilterMenu } from '../../../../../components/layouts/tag-filter-menu';
 import { compactRelative as relative } from '../../../../../lib/relative-time';
@@ -399,6 +400,20 @@ export function AssetsTable({
 
   const archivedSelectedCount = selectedRows.filter((r) => r.archivedAt).length;
   const activeSelectedCount = selectedRows.length - archivedSelectedCount;
+  // Labels belong only to active cards whose layout has an active
+  // inventory_no field. In All assets rows span layouts, so check each
+  // row's layout; rows from an archived layout fall back to the active
+  // fields serialized on the row itself.
+  const labelableSelectedCount = useMemo(() => {
+    const layoutsById = new Map(layouts.map((layout) => [layout.id, layout]));
+    return selectedRows.filter((row) => {
+      if (row.archivedAt) return false;
+      const layout = layoutsById.get(row.assetLayoutId);
+      return layout
+        ? hasActiveInventoryNoField(layout.fields)
+        : assetHasActiveInventoryNo(row);
+    }).length;
+  }, [layouts, selectedRows]);
   // Selection persists across server-side filter changes (search, layout,
   // archived toggle), so some selected ids may no longer be in `rows` and
   // can't be classified as active/archived — yet `runBulk` still submits
@@ -680,6 +695,7 @@ export function AssetsTable({
           unknownSelected={unknownSelectedCount}
           pending={bulkPending}
           canManage={canManage}
+          canPrintLabels={labelableSelectedCount > 0}
           onArchive={() => runBulk('archive')}
           onRestore={() => runBulk('restore')}
           onCopy={() => setCopyOpen(true)}
@@ -920,6 +936,7 @@ function BulkActionBar({
   unknownSelected,
   pending,
   canManage,
+  canPrintLabels,
   onArchive,
   onRestore,
   onCopy,
@@ -934,6 +951,8 @@ function BulkActionBar({
   pending: boolean;
   /** Write access to this company; copy needs only read (target checked server-side). */
   canManage: boolean;
+  /** At least one selected active row belongs to a layout with active inventory_no. */
+  canPrintLabels: boolean;
   onArchive: () => void;
   onRestore: () => void;
   onCopy: () => void;
@@ -987,17 +1006,19 @@ function BulkActionBar({
         </span>
       )}
       <span style={{ flex: 1 }} />
-      <Btn
-        kind="outline"
-        size="sm"
-        icon={Icon.tag}
-        // Read-only action: the print page re-checks access per asset, so a
-        // selection that includes rows the operator cannot read is safe.
-        disabled={totalSelected === 0 || pending}
-        onClick={onPrintLabels}
-      >
-        Печать этикеток
-      </Btn>
+      {canPrintLabels && (
+        <Btn
+          kind="outline"
+          size="sm"
+          icon={Icon.tag}
+          // Read-only action: the print page re-checks access per asset, so a
+          // selection that includes rows the operator cannot read is safe.
+          disabled={totalSelected === 0 || pending}
+          onClick={onPrintLabels}
+        >
+          Печать этикеток
+        </Btn>
+      )}
       <Btn
         kind="outline"
         size="sm"

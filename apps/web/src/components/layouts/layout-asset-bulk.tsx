@@ -78,6 +78,7 @@ export function TypeListBulkActions({
   visibleIds,
   selectedIds,
   rows,
+  canPrintLabels,
   onSelectionChange,
 }: {
   companyId: string;
@@ -86,6 +87,8 @@ export function TypeListBulkActions({
   visibleIds: readonly string[];
   selectedIds: ReadonlySet<string>;
   rows: readonly AssetSummary[];
+  /** The list's layout has an active `inventory_no` field. */
+  canPrintLabels: boolean;
   onSelectionChange: (next: Set<string>) => void;
 }) {
   const router = useRouter();
@@ -151,6 +154,7 @@ export function TypeListBulkActions({
         unknownSelected={unknownSelected}
         pending={pending}
         canManage={canManage}
+        canPrintLabels={canPrintLabels}
         onArchive={() => void runBulk('archive')}
         onRestore={() => void runBulk('restore')}
         onPurge={() => void runBulk('purge')}
@@ -187,6 +191,7 @@ function LayoutBulkBar({
   unknownSelected,
   pending,
   canManage,
+  canPrintLabels,
   onArchive,
   onRestore,
   onCopy,
@@ -201,6 +206,7 @@ function LayoutBulkBar({
   unknownSelected: number;
   pending: boolean;
   canManage: boolean;
+  canPrintLabels: boolean;
   onArchive: () => void;
   onRestore: () => void;
   onCopy: () => void;
@@ -245,15 +251,17 @@ function LayoutBulkBar({
           {unknownSelected > 0 ? `, ${unknownSelected} hidden not included` : ''})
         </span>
         <span style={{ flex: 1 }} />
-        <Btn
-          kind="outline"
-          size="sm"
-          icon={Icon.tag}
-          disabled={visibleSelected === 0 || pending}
-          onClick={onPrint}
-        >
-          Печать этикеток
-        </Btn>
+        {canPrintLabels && (
+          <Btn
+            kind="outline"
+            size="sm"
+            icon={Icon.tag}
+            disabled={visibleSelected === 0 || pending}
+            onClick={onPrint}
+          >
+            Печать этикеток
+          </Btn>
+        )}
         <Btn
           kind="outline"
           size="sm"

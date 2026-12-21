@@ -1,8 +1,9 @@
 import { z } from 'zod';
 
 /**
- * Equipment layouts that carry a physical sticker. Kept in sync with the
- * six equipment layouts in docs/weavestream/catalog.md.
+ * Six equipment layouts from docs/weavestream/catalog.md. Kept for movement
+ * links and legacy callers; inventory-number features check the layout's
+ * active fields instead (see `hasActiveInventoryNoField`).
  */
 export const EQUIPMENT_LAYOUT_SLUGS = [
   'computer',
@@ -14,6 +15,38 @@ export const EQUIPMENT_LAYOUT_SLUGS = [
 ] as const;
 
 export const EQUIPMENT_LABEL_LAYOUT_SLUGS = EQUIPMENT_LAYOUT_SLUGS;
+
+/** Slug of the layout field that carries the inventory number. */
+export const INVENTORY_NO_FIELD_SLUG = 'inventory_no' as const;
+
+/**
+ * A layout field as returned by the API (`Date | null`) or serialized to the
+ * web (`string | null`). The inventory-number features apply to every layout
+ * that has an active field with this slug, regardless of the layout slug.
+ */
+export interface InventoryNoFieldLike {
+  slug: string;
+  archivedAt: Date | string | null;
+}
+
+export type InventoryNoLayoutLike =
+  | readonly InventoryNoFieldLike[]
+  | { slug?: string; fields: readonly InventoryNoFieldLike[] };
+
+export function isActiveInventoryNoField(field: InventoryNoFieldLike): boolean {
+  return field.slug === INVENTORY_NO_FIELD_SLUG && field.archivedAt === null;
+}
+
+/** Accepts either a layout object with `fields` or the fields array itself. */
+export function hasActiveInventoryNoField(
+  input: InventoryNoLayoutLike | null | undefined,
+): boolean {
+  if (!input) return false;
+  const fields = Array.isArray(input)
+    ? (input as readonly InventoryNoFieldLike[])
+    : (input as { fields?: readonly InventoryNoFieldLike[] }).fields;
+  return Array.isArray(fields) && fields.some(isActiveInventoryNoField);
+}
 
 export const LABEL_STATUS_VALUES = [
   'unmarked',

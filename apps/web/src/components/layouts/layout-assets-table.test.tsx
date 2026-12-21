@@ -90,6 +90,22 @@ const layout: LayoutSummary = {
   fields: [urlField],
 };
 
+const inventoryNoField: LayoutFieldSummary = {
+  ...urlField,
+  id: 'f-inventory',
+  name: 'Inventory number',
+  slug: 'inventory_no',
+  position: 0,
+};
+
+const labelStatusField: LayoutFieldSummary = {
+  ...urlField,
+  id: 'f-label-status',
+  name: 'Label status',
+  slug: 'label_status',
+  position: 4,
+};
+
 function makeRow(id: string, name: string, url: string): AssetSummary {
   return {
     id,
@@ -570,13 +586,18 @@ describe('LayoutAssetsTable bulk selection', () => {
 
   function renderAdmin(
     rows: AssetSummary[],
-    overrides: { canManage?: boolean; searchTerms?: string[]; layoutId?: string } = {},
+    overrides: {
+      canManage?: boolean;
+      searchTerms?: string[];
+      layoutId?: string;
+      fields?: LayoutFieldSummary[];
+    } = {},
   ) {
     return render(
       <ToastProvider>
         <LayoutAssetsTable
           basePath="/admin/companies/co-1"
-          layout={{ ...layout, id: overrides.layoutId ?? layout.id }}
+          layout={{ ...layout, id: overrides.layoutId ?? layout.id, fields: overrides.fields ?? layout.fields }}
           rows={rows}
           searchTerms={overrides.searchTerms ?? []}
           includeArchived={false}
@@ -613,7 +634,10 @@ describe('LayoutAssetsTable bulk selection', () => {
 
   it('keeps archive, restore and delete behind write access', () => {
     const archived = { ...makeRow('a-2', 'Beta', 'example.com'), archivedAt: '2026-07-03T00:00:00.000Z' };
-    renderAdmin([makeRow('a-1', 'Alpha', 'example.com'), archived], { canManage: false });
+    renderAdmin([makeRow('a-1', 'Alpha', 'example.com'), archived], {
+      canManage: false,
+      fields: [urlField, inventoryNoField],
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Select' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible' }));
     expect(screen.getByRole('button', { name: 'Печать этикеток' })).toBeEnabled();
@@ -674,7 +698,7 @@ describe('LayoutAssetsTable bulk selection', () => {
       <ToastProvider>
         <LayoutAssetsTable
           basePath="/admin/companies/co-1"
-          layout={{ ...layout, fields: [urlField, tagField] }}
+          layout={{ ...layout, fields: [urlField, tagField, inventoryNoField] }}
           rows={[alpha, beta]}
           searchTerms={[]}
           includeArchived={false}
@@ -703,6 +727,51 @@ describe('LayoutAssetsTable bulk selection', () => {
       '_blank',
       'noopener,noreferrer',
     );
+  });
+
+  it('hides label printing when the layout has no active inventory_no field', () => {
+    renderAdmin([makeRow('a-1', 'Alpha', 'example.com')], {
+      fields: [urlField, { ...inventoryNoField, archivedAt: '2026-07-01T00:00:00.000Z' }],
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible' }));
+    expect(screen.queryByRole('button', { name: 'Печать этикеток' })).toBeNull();
+  });
+
+  it('offers label printing for an arbitrary layout slug that has inventory_no', () => {
+    renderAdmin([makeRow('a-1', 'Alpha', 'example.com')], {
+      fields: [urlField, inventoryNoField],
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible' }));
+    expect(screen.getByRole('button', { name: 'Печать этикеток' })).toBeEnabled();
+  });
+
+  it('hides label fields from column chooser and filters without active inventory_no', () => {
+    const { rerender } = renderAdmin([makeRow('a-1', 'Alpha', 'example.com')], {
+      fields: [urlField, labelStatusField],
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Columns' }));
+    expect(screen.queryByRole('checkbox', { name: 'Show Label status' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Columns' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+    expect(screen.queryByRole('option', { name: 'Label status' })).toBeNull();
+
+    rerender(
+      <ToastProvider>
+        <LayoutAssetsTable
+          basePath="/admin/companies/co-1"
+          layout={{ ...layout, fields: [urlField, labelStatusField, inventoryNoField] }}
+          rows={[makeRow('a-1', 'Alpha', 'example.com')]}
+          searchTerms={[]}
+          includeArchived={false}
+          canManage={false}
+          serverList={serverList}
+        />
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Columns' }));
+    expect(screen.getByRole('checkbox', { name: 'Show Label status' })).toBeInTheDocument();
   });
 
   it('shows a checkbox on the phone card', () => {

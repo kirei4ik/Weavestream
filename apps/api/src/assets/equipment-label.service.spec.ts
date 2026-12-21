@@ -29,11 +29,18 @@ function setup(over: {
   layoutSlug?: string;
   archivedAt?: Date | null;
   fieldSlugs?: string[];
+  archivedFieldSlugs?: string[];
   values?: Record<string, unknown>;
   allowed?: boolean;
   updatedAt?: Date;
 } = {}) {
-  const fieldSlugs = over.fieldSlugs ?? ['label_status', 'printed_at', 'applied_at', 'label_actor'];
+  const fieldSlugs = over.fieldSlugs ?? [
+    'inventory_no',
+    'label_status',
+    'printed_at',
+    'applied_at',
+    'label_actor',
+  ];
   const state = {
     updatedAt: over.updatedAt ?? new Date(T0),
     values: new Map<string, unknown>(Object.entries(over.values ?? {})),
@@ -46,7 +53,7 @@ function setup(over: {
     name: slug,
     fieldType: slug === 'label_status' ? 'DROPDOWN' : slug.endsWith('_at') ? 'DATETIME' : 'TEXT',
     options: {},
-    archivedAt: null,
+    archivedAt: over.archivedFieldSlugs?.includes(slug) ? new Date(T0) : null,
   }));
   const assetRow = () => ({
     id: ASSET,
@@ -261,16 +268,50 @@ describe('EquipmentLabelService', () => {
     ]);
   });
 
-  it('refuses non-equipment, archived and unconfigured cards', async () => {
-    for (const args of [
-      { layoutSlug: 'location' },
-      { archivedAt: new Date(T0) },
-      { fieldSlugs: ['label_status', 'printed_at'] },
-    ]) {
+  it('accepts an arbitrary layout slug when it has an active inventory_no field', async () => {
+    const s = setup({ layoutSlug: 'custom_devices' });
+    const out = await s.service.update(
+      user(),
+      COMPANY,
+      ASSET,
+      { action: 'confirm_print', expectedUpdatedAt: T0 },
+      META,
+    );
+    expect(out).toMatchObject({ status: 'printed', configured: true });
+    expect(s.assets.updateWithinLabel).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses archived, missing or archived inventory_no, and unconfigured cards', async () => {
+    const cases: Array<[Parameters<typeof setup>[0], string]> = [
+      [{ archivedAt: new Date(T0) }, 'label_not_applicable'],
+      [
+        {
+          layoutSlug: 'server',
+          fieldSlugs: ['label_status', 'printed_at', 'applied_at', 'label_actor'],
+        },
+        'label_not_applicable',
+      ],
+      [
+        {
+          layoutSlug: 'nas',
+          fieldSlugs: ['inventory_no', 'label_status', 'printed_at', 'applied_at', 'label_actor'],
+          archivedFieldSlugs: ['inventory_no'],
+        },
+        'label_not_applicable',
+      ],
+      [
+        {
+          layoutSlug: 'custom_devices',
+          fieldSlugs: ['inventory_no', 'label_status', 'printed_at'],
+        },
+        'label_fields_missing',
+      ],
+    ];
+    for (const [args, error] of cases) {
       const s = setup(args);
       await expect(
         s.service.update(user(), COMPANY, ASSET, { action: 'confirm_print', expectedUpdatedAt: T0 }, META),
-      ).rejects.toMatchObject({ status: 409 });
+      ).rejects.toMatchObject({ response: expect.objectContaining({ error }), status: 409 });
       expect(s.assets.updateWithinLabel).not.toHaveBeenCalled();
       expect(s.audits).toHaveLength(0);
     }

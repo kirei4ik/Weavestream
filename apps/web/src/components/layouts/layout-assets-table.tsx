@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { canShowInTable, parseFieldDateTime, problemMessage, safeExternalHref } from '@weavestream/shared';
+import { canShowInTable, hasActiveInventoryNoField, LABEL_FIELD_SLUGS, parseFieldDateTime, problemMessage, safeExternalHref } from '@weavestream/shared';
 import type {
   AssetExportColumns,
   AssetSummary,
@@ -129,9 +129,25 @@ export function LayoutAssetsTable({
   const selectionEnabled = Boolean(serverList);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const tabularFields = useMemo(
-    () => layout.fields.filter((field) => field.archivedAt == null && canShowInTable(field.fieldType)),
+  const hasActiveInventoryNo = useMemo(
+    () => hasActiveInventoryNoField(layout.fields),
     [layout.fields],
+  );
+  // Label bookkeeping fields are only meaningful for layouts that take part
+  // in inventory accounting (active inventory_no); hide them from columns
+  // and filters for every other layout.
+  const layoutFields = useMemo(
+    () =>
+      hasActiveInventoryNo
+        ? layout.fields
+        : layout.fields.filter(
+            (field) => !(LABEL_FIELD_SLUGS as readonly string[]).includes(field.slug),
+          ),
+    [layout.fields, hasActiveInventoryNo],
+  );
+  const tabularFields = useMemo(
+    () => layoutFields.filter((field) => field.archivedAt == null && canShowInTable(field.fieldType)),
+    [layoutFields],
   );
   const columnAllowed = useMemo(
     () => ['name', ...tabularFields.map((field) => `field:${field.slug}`), 'updated'],
@@ -161,9 +177,9 @@ export function LayoutAssetsTable({
   }, [prefsKey, columnPrefsLoaded, columnPrefs]);
 
   const columns = useMemo(() => {
-    const primary = layout.fields.find((f) => f.isPrimary);
+    const primary = layoutFields.find((f) => f.isPrimary);
     if (!serverList) {
-      const extras = layout.fields
+      const extras = layoutFields
         .filter((f) => f.showInTable && !f.isPrimary)
         .sort((a, b) => a.position - b.position);
       return { primary, extras };
@@ -174,17 +190,17 @@ export function LayoutAssetsTable({
       .map((id) => tabularFields.find((field) => `field:${field.slug}` === id))
       .filter((field): field is LayoutFieldSummary => Boolean(field));
     return { primary, extras };
-  }, [layout.fields, serverList, columnPrefs, columnAllowed, tabularFields]);
+  }, [layoutFields, serverList, columnPrefs, columnAllowed, tabularFields]);
 
   // TAGS field slugs on this layout. The filter is only meaningful when
   // the layout actually has at least one TAGS field, otherwise we don't
   // surface the dropdown at all.
   const tagFieldSlugs = useMemo(
     () =>
-      layout.fields
+      layoutFields
         .filter((f) => f.fieldType === 'TAGS' && f.archivedAt === null)
         .map((f) => f.slug),
-    [layout.fields],
+    [layoutFields],
   );
 
   // Distinct `{id, name}` chips referenced by the currently loaded rows.
@@ -547,7 +563,7 @@ export function LayoutAssetsTable({
             />
             <AssetFiltersButton
               companyId={serverList.companyId}
-              fields={layout.fields.filter((field) => isServerFilterableField(field))}
+              fields={layoutFields.filter((field) => isServerFilterableField(field))}
               active={serverFiltered}
               onApply={(draft) => pushParams(fieldFilterChange(draft))}
               onClear={() => {
@@ -608,6 +624,7 @@ export function LayoutAssetsTable({
           visibleIds={visibleIds}
           selectedIds={selectedIds}
           rows={rows}
+          canPrintLabels={hasActiveInventoryNo}
           onSelectionChange={setSelectedIds}
         />
       )}

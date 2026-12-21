@@ -14,12 +14,12 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { PermissionService } from '../rbac/permission.service.js';
 import type { Action } from '../rbac/permissions.js';
 import {
+  hasActiveInventoryNoField,
   normalizeEquipmentCode,
   type ConfirmEquipmentIdentityInput,
   type ConfirmEquipmentIdentityResult,
   type EquipmentIdentity,
 } from '@weavestream/shared';
-import { isEquipmentLayout } from '../assets/last-movement.js';
 import {
   EquipmentRegistryClient,
   type RegistryReceipt,
@@ -40,7 +40,7 @@ interface Card {
   companyId: string;
   archivedAt: Date | null;
   updatedAt: Date;
-  layoutSlug: string;
+  inventoryNoActive: boolean;
   inventoryNo: string | null;
   model: string | null;
   serial: string | null;
@@ -206,7 +206,7 @@ export class EquipmentIdentityService {
   }
 
   private notApplicable(card: Card): boolean {
-    return card.archivedAt !== null || !isEquipmentLayout(card.layoutSlug);
+    return card.archivedAt !== null || !card.inventoryNoActive;
   }
 
   /** Empty or illegal numbers are a card problem. The registry is not asked. */
@@ -265,7 +265,9 @@ export class EquipmentIdentityService {
         archivedAt: true,
         updatedAt: true,
         assetLayoutId: true,
-        assetLayout: { select: { slug: true } },
+        assetLayout: {
+          select: { fields: { select: { slug: true, archivedAt: true } } },
+        },
       },
     });
     if (!asset || asset.companyId !== companyId) throw new NotFoundException();
@@ -284,7 +286,7 @@ export class EquipmentIdentityService {
       companyId: asset.companyId,
       archivedAt: asset.archivedAt,
       updatedAt: asset.updatedAt,
-      layoutSlug: asset.assetLayout.slug,
+      inventoryNoActive: hasActiveInventoryNoField(asset.assetLayout.fields),
       inventoryNo: text('inventory_no'),
       model: text('model'),
       serial: text('serial'),

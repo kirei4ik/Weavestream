@@ -5,12 +5,6 @@ import { problemMessage, type EquipmentIdentity } from '@weavestream/shared';
 import { Btn, Checkbox, Dialog, ErrorBanner, LinkBtn, Panel, Tag } from '../../../../../../components/ui';
 import { apiFetch } from '../../../../../../lib/api';
 
-/**
- * Equipment layouts that can carry a permanent number. Same set as the
- * label page: a movement, a person or a place is not labelled.
- */
-const EQUIPMENT_LAYOUT_SLUGS = new Set(['computer', 'office', 'peripheral', 'server', 'network', 'nas']);
-
 const STATE_LABEL: Record<EquipmentIdentity['state'], string> = {
   missing: 'Номер ещё не зарезервирован',
   pending: 'Номер зарезервирован, идентичность не подтверждена',
@@ -33,17 +27,18 @@ function problemError(problem: unknown): string | undefined {
 export function EquipmentConfirm({
   companyId,
   assetId,
-  layoutSlug,
+  hasInventoryNo,
   archived,
   canConfirm,
 }: {
   companyId: string;
   assetId: string;
-  layoutSlug: string;
+  /** The card's layout has an active `inventory_no` field. */
+  hasInventoryNo: boolean;
   archived: boolean;
   canConfirm: boolean;
 }) {
-  const applicable = !archived && EQUIPMENT_LAYOUT_SLUGS.has(layoutSlug);
+  const applicable = !archived && hasInventoryNo;
   const [identity, setIdentity] = useState<EquipmentIdentity | null>(null);
   const [loading, setLoading] = useState(applicable);
   const [open, setOpen] = useState(false);

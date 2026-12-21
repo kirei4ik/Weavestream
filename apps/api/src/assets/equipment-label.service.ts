@@ -10,7 +10,7 @@ import type {
   LabelAction,
   UpdateEquipmentLabelInput,
 } from '@weavestream/shared';
-import { LABEL_FIELD_SLUGS } from '@weavestream/shared';
+import { hasActiveInventoryNoField, LABEL_FIELD_SLUGS } from '@weavestream/shared';
 import { AUDIT_ACTIONS } from '../audit/audit-actions.js';
 import { AuditLogService, type PersistedAuditEntry } from '../audit/audit.service.js';
 import { isProgrammatic, type AuthedUser } from '../common/current-user.decorator.js';
@@ -18,7 +18,6 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { PermissionService } from '../rbac/permission.service.js';
 import type { AuditMeta } from './assets.service.js';
 import { AssetsService } from './assets.service.js';
-import { isEquipmentLayout } from './last-movement.js';
 import {
   labelFieldConfigured,
   labelStateFromSnapshot,
@@ -73,7 +72,10 @@ export class EquipmentLabelService {
         },
       });
       if (!asset) throw new NotFoundException();
-      if (asset.archivedAt !== null || !isEquipmentLayout(asset.assetLayout.slug)) {
+      if (
+        asset.archivedAt !== null ||
+        !hasActiveInventoryNoField(asset.assetLayout.fields)
+      ) {
         throw fail(409, 'label_not_applicable', NOT_APPLICABLE);
       }
       const liveSlugs = asset.assetLayout.fields

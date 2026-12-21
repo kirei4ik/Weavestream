@@ -710,6 +710,120 @@ describe('AssetsService.get integration sections', () => {
   });
 });
 
+describe('AssetsService.get label state', () => {
+  const companyId = '00000000-0000-4000-8000-0000000000c1';
+  const assetId = '00000000-0000-4000-8000-0000000000a1';
+  const layoutId = '00000000-0000-4000-8000-0000000000b1';
+  const actor = { id: 'u1', role: 'SUPER_ADMIN' } as never;
+
+  function field(slug: string, archivedAt: Date | null = null) {
+    return {
+      id: `field-${slug}`,
+      slug,
+      name: slug,
+      fieldType: slug === 'label_status' ? 'DROPDOWN' : slug.endsWith('_at') ? 'DATETIME' : 'TEXT',
+      position: 0,
+      isPrimary: slug === 'inventory_no',
+      isRequired: false,
+      isUniquePerCompany: false,
+      visibleToClients: false,
+      showInTable: false,
+      options: {},
+      archivedAt,
+      assetLayoutId: layoutId,
+    };
+  }
+
+  const labelFields = [
+    field('label_status'),
+    field('printed_at'),
+    field('applied_at'),
+    field('label_actor'),
+  ];
+
+  function makeService(layoutSlug: string, fields: ReturnType<typeof field>[]) {
+    const values: Record<string, unknown> = {
+      label_status: 'printed',
+      printed_at: '2026-12-16T10:00:00.000Z',
+      applied_at: null,
+      label_actor: 'Operator',
+      inventory_no: 'INV-1',
+    };
+    const fieldValues = Object.entries(values)
+      .map(([slug, value]) => {
+        const meta = fields.find((entry) => entry.slug === slug);
+        return meta ? { assetFieldId: meta.id, value } : null;
+      })
+      .filter((row): row is { assetFieldId: string; value: unknown } => row !== null);
+    const prisma = {
+      asset: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: assetId,
+          companyId,
+          assetLayoutId: layoutId,
+          name: 'Device',
+          externalId: null,
+          externalSource: null,
+          archivedAt: null,
+          createdBy: null,
+          updatedBy: null,
+          createdAt: new Date(),
+          updatedAt: new Date('2026-12-16T10:00:00.000Z'),
+          assetLayout: {
+            id: layoutId,
+            name: 'Devices',
+            slug: layoutSlug,
+            icon: 'box',
+            color: '#000',
+            fields,
+          },
+          fieldValues,
+        }),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      integrationSyncRecord: { findMany: jest.fn().mockResolvedValue([]) },
+    };
+    const stars = { isStarred: jest.fn().mockResolvedValue(false) };
+    const service = new AssetsService(
+      prisma as never, {} as never, {} as never, {} as never, {} as never,
+      {} as never, {} as never, stars as never, {} as never,
+    );
+    for (const name of ['hydrateFileFields', 'hydrateAssetReferences', 'hydrateTagFields', 'hydrateActors']) {
+      jest.spyOn(service as never, name as never).mockResolvedValue(undefined as never);
+    }
+    return service;
+  }
+
+  it('shows label state for an arbitrary layout with an active inventory_no field', async () => {
+    const service = makeService('custom_devices', [field('inventory_no'), ...labelFields]);
+    const asset = await service.get(actor, companyId, assetId);
+    expect(asset.labelState).toMatchObject({
+      status: 'printed',
+      printedAt: '2026-12-16T10:00:00.000Z',
+      configured: true,
+    });
+  });
+
+  it('omits label state when inventory_no is missing or archived', async () => {
+    for (const fields of [
+      labelFields,
+      [field('inventory_no', new Date('2026-01-01')), ...labelFields],
+    ]) {
+      const service = makeService('custom_devices', fields);
+      const asset = await service.get(actor, companyId, assetId);
+      expect(asset).not.toHaveProperty('labelState');
+    }
+  });
+
+  it('omits label state for server and nas layouts without an active inventory_no field', async () => {
+    for (const slug of ['server', 'nas']) {
+      const service = makeService(slug, labelFields);
+      const asset = await service.get(actor, companyId, assetId);
+      expect(asset).not.toHaveProperty('labelState');
+    }
+  });
+});
+
 describe('rowHasTag', () => {
   const TAG = 'tag-1';
 

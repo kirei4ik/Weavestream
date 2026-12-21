@@ -28,6 +28,7 @@ import {
   rollLabelPageCount,
   ROLL_PRESETS,
 } from '../../../../../../components/assets/equipment-label';
+import { assetHasActiveInventoryNo } from '../../../../../../lib/inventory-no';
 import { LabelPrintButton } from '../[assetId]/label/print-button';
 
 export const dynamic = 'force-dynamic';
@@ -37,7 +38,6 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-const EQUIPMENT_LAYOUT_SLUGS = new Set(['computer', 'office', 'peripheral', 'server', 'network', 'nas']);
 const MAX_LABELS = 200;
 
 type PageProps = {
@@ -108,7 +108,7 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
       skipped.archived += 1;
       continue;
     }
-    if (!EQUIPMENT_LAYOUT_SLUGS.has(asset.layoutSlug)) {
+    if (!assetHasActiveInventoryNo(asset)) {
       skipped.notEquipment += 1;
       continue;
     }
