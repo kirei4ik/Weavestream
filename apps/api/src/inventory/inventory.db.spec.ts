@@ -17,7 +17,10 @@ db('Inventory rounds on disposable PostgreSQL', () => {
     elsewhere = randomUUID(),
     first = randomUUID(),
     second = randomUUID(),
-    unexpected = randomUUID();
+    unexpected = randomUUID(),
+    customIds: string[] = [randomUUID(), randomUUID()],
+    withoutInventoryAsset: string = randomUUID(),
+    archivedInventoryAsset: string = randomUUID();
   const ids = Array.from({ length: 207 }, () => randomUUID());
   const actor = {
     id: randomUUID(),
@@ -47,6 +50,48 @@ db('Inventory rounds on disposable PostgreSQL', () => {
     audit,
   );
   const scan = { locationId, employeeId: second, value: '/go/equipment/IT-00001' };
+  const ensureLayout = async (slug: string) =>
+    (await prisma.assetLayout.findFirst({ where: { slug, archivedAt: null } })) ??
+    prisma.assetLayout.create({
+      data: { slug, name: slug, icon: 'box', color: '#abcdef' },
+    });
+  const ensureField = async (
+    assetLayoutId: string,
+    slug: string,
+    fieldType: 'TEXT' | 'ASSET_REFERENCE',
+    archivedAt: Date | null = null,
+  ) =>
+    (await prisma.assetField.findFirst({
+      where: { assetLayoutId, slug, archivedAt },
+    })) ??
+    prisma.assetField.create({
+      data: {
+        assetLayoutId,
+        slug,
+        name: slug,
+        position: 1,
+        fieldType,
+        visibleToClients: false,
+        archivedAt,
+      },
+    });
+  const assign = async (
+    assetLayoutId: string,
+    assetIds: string[],
+    fields: Array<[slug: string, value: string]>,
+  ) => {
+    for (const [slug, value] of fields) {
+      const f = await ensureField(assetLayoutId, slug, 'ASSET_REFERENCE');
+      await prisma.assetFieldValue.createMany({
+        data: assetIds.map((assetId) => ({
+          assetId,
+          assetFieldId: f.id,
+          companyId,
+          value: [value],
+        })),
+      });
+    }
+  };
   beforeAll(async () => {
     await prisma.$connect();
     await prisma.company.createMany({
@@ -56,11 +101,7 @@ db('Inventory rounds on disposable PostgreSQL', () => {
       data: { id: actor.id, name: 'Inventory', email: actor.id + '@example.test' },
     });
     for (const slug of ['location', 'employee', ...ACT_EQUIPMENT_SLUGS]) {
-      const layout =
-        (await prisma.assetLayout.findFirst({ where: { slug, archivedAt: null } })) ??
-        (await prisma.assetLayout.create({
-          data: { slug, name: slug, icon: 'box', color: '#abcdef' },
-        }));
+      const layout = await ensureLayout(slug);
       const assetLayoutId = layout.id;
       const add = (id: string) => ({ id, assetLayoutId, companyId, name: id });
       if (slug === 'location' || slug === 'employee') {
@@ -72,6 +113,7 @@ db('Inventory rounds on disposable PostgreSQL', () => {
       const selected = ids.filter((_, idx) => ACT_EQUIPMENT_SLUGS[idx % 6] === slug);
       if (slug === 'office') selected.push(unexpected);
       const archived = randomUUID();
+      await ensureField(assetLayoutId, 'inventory_no', 'TEXT');
       await prisma.asset.createMany({
         data: [...selected.map(add), { ...add(archived), archivedAt: new Date() }],
       });
@@ -101,6 +143,63 @@ db('Inventory rounds on disposable PostgreSQL', () => {
         });
       }
     }
+
+    const customLayout = await ensureLayout('custom_devices');
+    await ensureField(customLayout.id, 'inventory_no', 'TEXT');
+    await prisma.asset.createMany({
+      data: customIds.map((id) => ({
+        id,
+        assetLayoutId: customLayout.id,
+        companyId,
+        name: id,
+      })),
+    });
+    await assign(customLayout.id, customIds, [
+      ['location', locationId],
+      ['employee', first],
+    ]);
+
+    const withoutLayout = await ensureLayout('without_inventory_field');
+    await prisma.asset.create({
+      data: {
+        id: withoutInventoryAsset,
+        assetLayoutId: withoutLayout.id,
+        companyId,
+        name: withoutInventoryAsset,
+      },
+    });
+    await assign(
+      withoutLayout.id,
+      [withoutInventoryAsset],
+      [
+        ['location', locationId],
+        ['employee', first],
+      ],
+    );
+
+    const archivedLayout = await ensureLayout('archived_inventory_field');
+    await ensureField(
+      archivedLayout.id,
+      'inventory_no',
+      'TEXT',
+      new Date('2024-01-01T00:00:00.000Z'),
+    );
+    await prisma.asset.create({
+      data: {
+        id: archivedInventoryAsset,
+        assetLayoutId: archivedLayout.id,
+        companyId,
+        name: archivedInventoryAsset,
+      },
+    });
+    await assign(
+      archivedLayout.id,
+      [archivedInventoryAsset],
+      [
+        ['location', locationId],
+        ['employee', first],
+      ],
+    );
   }, 30000);
   afterAll(async () => {
     await prisma.$disconnect();
@@ -155,7 +254,11 @@ db('Inventory rounds on disposable PostgreSQL', () => {
     ];
     const before = await state();
     const { round } = await service.start(actor, companyId, locationId, meta);
-    expect(round.items).toHaveLength(207);
+    expect(round.items).toHaveLength(209);
+    expect(round.items.filter((i) => customIds.includes(i.id))).toHaveLength(2);
+    expect(
+      round.items.some((i) => [withoutInventoryAsset, archivedInventoryAsset].includes(i.id)),
+    ).toBe(false);
     expect(round.items.every((i) => i.employee?.id === first)).toBe(true);
     const { id } = round;
     await expect(service.get(actor, other, id)).rejects.toMatchObject({ status: 404 });
@@ -189,7 +292,7 @@ db('Inventory rounds on disposable PostgreSQL', () => {
       status: 409,
     });
     const end = await service.finish(actor, companyId, id, 3, meta);
-    expect(end.round.items.filter((i) => !i.observed)).toHaveLength(206);
+    expect(end.round.items.filter((i) => !i.observed)).toHaveLength(208);
     expect(end.round.items.filter((i) => !i.expected)).toMatchObject([
       { location: { id: elsewhere }, observed: { location: { id: locationId } } },
     ]);

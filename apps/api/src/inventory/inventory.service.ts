@@ -8,7 +8,6 @@ import {
 } from '@nestjs/common';
 import type { InventoryRound as Row, Prisma } from '@prisma/client';
 import {
-  ACT_EQUIPMENT_SLUGS,
   inventorySnapshot,
   parseActScanValue,
   type InventoryHome,
@@ -82,7 +81,10 @@ function equipment(companyId: string) {
   return {
     companyId,
     archivedAt: null,
-    assetLayout: { slug: { in: [...ACT_EQUIPMENT_SLUGS] }, archivedAt: null },
+    assetLayout: {
+      archivedAt: null,
+      fields: { some: { slug: 'inventory_no', archivedAt: null } },
+    },
   };
 }
 
