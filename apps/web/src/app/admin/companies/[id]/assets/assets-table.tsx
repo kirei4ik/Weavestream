@@ -708,6 +708,14 @@ export function AssetsTable({
             const query = Array.from(selectedIds).join(',');
             window.open(`/admin/companies/${companyId}/assets/labels?ids=${encodeURIComponent(query)}&auto=1`, '_blank', 'noopener');
           }}
+          onPrintWorklist={() => {
+            const query = Array.from(selectedIds).join(',');
+            window.open(
+              `/admin/companies/${companyId}/assets/labels?ids=${encodeURIComponent(query)}&sheet=worklist&auto=1`,
+              '_blank',
+              'noopener',
+            );
+          }}
         />
       )}
       {copyOpen && (
@@ -943,6 +951,7 @@ function BulkActionBar({
   onPurge,
   onClear,
   onPrintLabels,
+  onPrintWorklist,
 }: {
   totalSelected: number;
   activeSelected: number;
@@ -959,6 +968,7 @@ function BulkActionBar({
   onPurge: () => void;
   onClear: () => void;
   onPrintLabels: () => void;
+  onPrintWorklist: () => void;
 }) {
   // Mixed-state rules: Archive only does work on non-archived rows;
   // Restore only does work on archived rows; Permanently Delete only does
@@ -1007,17 +1017,28 @@ function BulkActionBar({
       )}
       <span style={{ flex: 1 }} />
       {canPrintLabels && (
-        <Btn
-          kind="outline"
-          size="sm"
-          icon={Icon.tag}
-          // Read-only action: the print page re-checks access per asset, so a
-          // selection that includes rows the operator cannot read is safe.
-          disabled={totalSelected === 0 || pending}
-          onClick={onPrintLabels}
-        >
-          Печать этикеток
-        </Btn>
+        <>
+          <Btn
+            kind="outline"
+            size="sm"
+            icon={Icon.tag}
+            // Read-only action: the print page re-checks access per asset, so a
+            // selection that includes rows the operator cannot read is safe.
+            disabled={totalSelected === 0 || pending}
+            onClick={onPrintLabels}
+          >
+            Печать этикеток
+          </Btn>
+          <Btn
+            kind="outline"
+            size="sm"
+            icon={Icon.doc}
+            disabled={totalSelected === 0 || pending}
+            onClick={onPrintWorklist}
+          >
+            Лист наклеивания
+          </Btn>
+        </>
       )}
       <Btn
         kind="outline"

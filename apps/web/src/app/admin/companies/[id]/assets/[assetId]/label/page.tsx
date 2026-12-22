@@ -14,12 +14,16 @@ import { lookupAssetCodes, normalizeEquipmentCode } from '../../../../../../../l
 import { qrSvgPath } from '../../../../../../../lib/qr-svg';
 import {
   EquipmentLabel,
+  equipmentKindLabel,
+  equipmentSerial,
   LABEL_PRINT_CSS,
   LABEL_PROFILE_50X30,
   LABEL_VARIANTS,
   label50x30Fits,
   parseLabelVariant,
+  resolveRollSize,
   rollLabelCss,
+  ROLL_PRESETS,
 } from '../../../../../../../components/assets/equipment-label';
 import { assetHasActiveInventoryNo } from '../../../../../../../lib/inventory-no';
 import { LabelPrintButton } from './print-button';
@@ -33,7 +37,7 @@ export const metadata: Metadata = {
 
 type PageProps = {
   params: Promise<{ id: string; assetId: string }>;
-  searchParams: Promise<{ auto?: string; variant?: string; profile?: string }>;
+  searchParams: Promise<{ auto?: string; variant?: string; profile?: string; w?: string; h?: string }>;
 };
 
 function problemText(value: unknown): string | null {
@@ -63,9 +67,15 @@ function LabelUnavailable({ companyId, assetId, reason }: { companyId: string; a
 
 export default async function EquipmentLabelPage({ params, searchParams }: PageProps) {
   const { id: companyId, assetId } = await params;
-  const { auto, variant: variantParam, profile } = await searchParams;
+  const { auto, variant: variantParam, profile, w, h } = await searchParams;
   const variant = parseLabelVariant(variantParam);
-  const roll50 = profile === LABEL_PROFILE_50X30.id;
+  const roll =
+    profile === LABEL_PROFILE_50X30.id
+      ? { widthMm: LABEL_PROFILE_50X30.widthMm, heightMm: LABEL_PROFILE_50X30.heightMm }
+      : w != null || h != null
+        ? resolveRollSize({ w, h })
+        : null;
+  const roll50 = roll !== null && roll.widthMm === 50 && roll.heightMm === 30;
 
   // Session and asset access are checked before anything else: `getAsset`
   // calls the API with this session's cookie, so a revoked operator gets the
@@ -128,6 +138,8 @@ export default async function EquipmentLabelPage({ params, searchParams }: PageP
   const brand = problemText(asset.fieldValues['brand']);
   const model = problemText(asset.fieldValues['model']);
   const modelLine = [brand, model].filter(Boolean).join(' ');
+  const kindLabel = equipmentKindLabel(asset.fields, asset.fieldValues);
+  const serial = equipmentSerial(asset.fieldValues);
   if (roll50 && !label50x30Fits()) {
     return (
       <LabelUnavailable
@@ -142,28 +154,38 @@ export default async function EquipmentLabelPage({ params, searchParams }: PageP
   return (
     <main className="label-page">
       <style>{LABEL_PRINT_CSS}</style>
-      {roll50 && <style>{rollLabelCss(LABEL_PROFILE_50X30)}</style>}
+      {roll && <style>{rollLabelCss(roll)}</style>}
       <div className="label-toolbar no-print">
         <LabelPrintButton auto={auto === '1'} />
         <Link href={`/admin/companies/${companyId}/assets/${assetId}`}>К карточке</Link>
         <span className="label-sheet-toggle no-print">
           Формат:{' '}
-          <Link href={`${back}?auto=1${variant === 'full' ? '' : `&variant=${variant}`}`} style={{ fontWeight: roll50 ? 400 : 700, marginRight: 8 }}>
-            60×40
-          </Link>
-          <Link
-            href={`${back}?auto=1&profile=50x30${variant === 'full' ? '' : `&variant=${variant}`}`}
-            style={{ fontWeight: roll50 ? 700 : 400, marginRight: 8 }}
-          >
-            50×30 мм
-          </Link>
+          {ROLL_PRESETS.map((preset) => {
+            const active = roll
+              ? roll.widthMm === preset.widthMm && roll.heightMm === preset.heightMm
+              : preset.widthMm === 60 && preset.heightMm === 40;
+            return (
+              <Link
+                key={preset.label}
+                href={`${back}?auto=1&w=${preset.widthMm}&h=${preset.heightMm}${variant === 'full' ? '' : `&variant=${variant}`}`}
+                style={{ fontWeight: active ? 700 : 400, marginRight: 8 }}
+              >
+                {preset.label}
+              </Link>
+            );
+          })}
+          {roll && (
+            <span style={{ color: '#666', marginRight: 8 }}>
+              сейчас {roll.widthMm}×{roll.heightMm}
+            </span>
+          )}
         </span>
         <span className="label-variants no-print">
           Состав:{' '}
           {LABEL_VARIANTS.map((option) => (
             <Link
               key={option.id}
-              href={`${back}?auto=1${roll50 ? '&profile=50x30' : ''}${option.id === variant ? '' : `&variant=${option.id}`}`}
+              href={`${back}?auto=1${roll ? `&w=${roll.widthMm}&h=${roll.heightMm}` : ''}${option.id === variant ? '' : `&variant=${option.id}`}`}
               style={{ fontWeight: option.id === variant ? 700 : 400, marginRight: 8 }}
             >
               {option.label}
@@ -174,12 +196,13 @@ export default async function EquipmentLabelPage({ params, searchParams }: PageP
       </div>
       <EquipmentLabel
         code={printedCode}
-        layoutName={asset.layoutName}
+        kindLabel={kindLabel}
         modelLine={modelLine}
+        serial={serial}
         qr={qr}
         qrValue={qrValue}
         variant={variant}
-        frame={roll50 ? 'roll' : undefined}
+        frame={roll ? 'roll' : undefined}
       />
     </main>
   );

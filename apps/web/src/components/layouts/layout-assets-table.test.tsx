@@ -744,6 +744,12 @@ describe('LayoutAssetsTable bulk selection', () => {
       '_blank',
       'noopener,noreferrer',
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Лист наклеивания' }));
+    expect(window.open).toHaveBeenCalledWith(
+      '/admin/companies/co-1/assets/labels?ids=a-1%2Ca-2&sheet=worklist&auto=1',
+      '_blank',
+      'noopener,noreferrer',
+    );
 
     fireEvent.click(screen.getByRole('button', { name: /Filter by tag/ }));
     fireEvent.click(screen.getByRole('option', { name: 'Prod' }));

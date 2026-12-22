@@ -150,6 +150,13 @@ describe('AssetsTable label printing', () => {
       '_blank',
       'noopener',
     );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Лист наклеивания' }));
+    expect(window.open).toHaveBeenCalledWith(
+      '/admin/companies/co-1/assets/labels?ids=a-1&sheet=worklist&auto=1',
+      '_blank',
+      'noopener',
+    );
   });
 
   it('keeps print in a mixed selection and does not offer it for archived-only rows', () => {

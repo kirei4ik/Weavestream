@@ -17,10 +17,16 @@ import {
   assertSheetFits,
   bulkLabelsQuery,
   EquipmentLabel,
+  equipmentKindLabel,
+  equipmentReferenceText,
+  equipmentSerial,
   LABEL_PRINT_CSS,
+  LABEL_WORKLIST_CSS,
   LABEL_PROFILE_50X30,
   LABEL_VARIANTS,
   layoutSheetPages,
+  layoutWorklistPages,
+  WORKLIST_ROWS_PER_PAGE,
   parseLabelVariant,
   parseStartCell,
   resolveRollSize,
@@ -63,7 +69,8 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
   // (60×40 mm, zero margins) so labels print one after another without gaps.
   // The default stays one sticker per printed page (task 02).
   const useSheet = sheet === 'a4';
-  const useRoll = !useSheet && (sheet === 'roll' || profile === LABEL_PROFILE_50X30.id);
+  const useWorklist = sheet === 'worklist';
+  const useRoll = !useSheet && !useWorklist && (sheet === 'roll' || profile === LABEL_PROFILE_50X30.id);
   if (useSheet) assertSheetFits(A4_SHEET);
   // Размер ленты: именованный профиль 50×30, иначе ?w=&h=, иначе переменные
   // деплоя, иначе 60×40. Сдвиг ячейки относится только к листу А4.
@@ -73,7 +80,7 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
       ? resolveRollSize({ w, h }, { widthMm: process.env.LABEL_ROLL_WIDTH_MM, heightMm: process.env.LABEL_ROLL_HEIGHT_MM })
       : { widthMm: A4_SHEET.cellWidthMm, heightMm: A4_SHEET.cellHeightMm };
   const start = useSheet ? parseStartCell(startParam, A4_SHEET.perPage) : { ok: true as const, cell: 1 };
-  const labelQuery = (options: { sheet?: 'a4' | 'roll'; variant?: typeof variant; widthMm?: number; heightMm?: number; startCell?: number }) =>
+  const labelQuery = (options: { sheet?: 'a4' | 'roll' | 'worklist'; variant?: typeof variant; widthMm?: number; heightMm?: number; startCell?: number }) =>
     bulkLabelsQuery({
       ids: idsParam ?? '',
       ...options,
@@ -93,7 +100,16 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
   ).slice(0, MAX_LABELS);
   if (ids.length === 0) notFound();
 
-  const printable: { id: string; code: string; layoutName: string; modelLine: string; qrValue: string }[] = [];
+  const printable: {
+    id: string;
+    code: string;
+    kindLabel: string;
+    modelLine: string;
+    serial: string;
+    location: string;
+    employee: string;
+    qrValue: string;
+  }[] = [];
   const skipped = { unreadable: 0, archived: 0, notEquipment: 0, noCode: 0, mismatch: 0, registryDown: 0 };
 
   for (const id of ids) {
@@ -136,8 +152,11 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
     printable.push({
       id,
       code: codes.primary,
-      layoutName: asset.layoutName,
+      kindLabel: equipmentKindLabel(asset.fields, asset.fieldValues),
       modelLine: [brand, model].filter(Boolean).join(' '),
+      serial: equipmentSerial(asset.fieldValues),
+      location: equipmentReferenceText(asset.fieldValues, asset.references, 'location'),
+      employee: equipmentReferenceText(asset.fieldValues, asset.references, 'employee'),
       qrValue,
     });
   }
@@ -151,11 +170,15 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
     skipped.registryDown ? `${skipped.registryDown} без ответа реестра` : null,
   ].filter(Boolean);
   const sheetPages = useSheet && start.ok ? layoutSheetPages(printable, start.cell, A4_SHEET.perPage) : null;
+  const worklistPages = useWorklist ? layoutWorklistPages(printable) : null;
+  const now = new Date();
+  const printedOn = `${String(now.getDate()).padStart(2, '0')}.${String(now.getMonth() + 1).padStart(2, '0')}.${now.getFullYear()}`;
 
   return (
     <main className="label-page">
       <style>{LABEL_PRINT_CSS}</style>
       {useRoll && <style>{rollLabelCss(roll)}</style>}
+      {useWorklist && <style>{LABEL_WORKLIST_CSS}</style>}
       <div className="label-toolbar no-print">
         <LabelPrintButton auto={auto === '1'} disabled={printable.length === 0 || !start.ok} />
         <Link href={`/admin/companies/${companyId}/assets`}>К списку</Link>
@@ -163,7 +186,7 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
           Раскладка:{' '}
           <Link
             href={`/admin/companies/${companyId}/assets/labels?${labelQuery({})}`}
-            style={{ fontWeight: !useSheet && !useRoll ? 700 : 400, marginRight: 8 }}
+            style={{ fontWeight: !useSheet && !useRoll && !useWorklist ? 700 : 400, marginRight: 8 }}
           >
             По одной на страницу
           </Link>
@@ -178,6 +201,12 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
             style={{ fontWeight: useRoll ? 700 : 400, marginRight: 8 }}
           >
             Лента
+          </Link>
+          <Link
+            href={`/admin/companies/${companyId}/assets/labels?${labelQuery({ sheet: 'worklist' })}`}
+            style={{ fontWeight: useWorklist ? 700 : 400, marginRight: 8 }}
+          >
+            Лист наклеивания
           </Link>
           {useRoll && (
             <>
@@ -225,28 +254,32 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
             </form>
           )}
         </div>
-        <span className="label-variants no-print">
-          Состав:{' '}
-          {LABEL_VARIANTS.map((option) => (
-            <Link
-              key={option.id}
-              href={`/admin/companies/${companyId}/assets/labels?${labelQuery({
-                sheet: useSheet ? 'a4' : useRoll ? 'roll' : undefined,
-                variant: option.id,
-                widthMm: useRoll ? roll.widthMm : undefined,
-                heightMm: useRoll ? roll.heightMm : undefined,
-                startCell: useSheet && start.ok ? start.cell : undefined,
-              })}`}
-              style={{ fontWeight: option.id === variant ? 700 : 400, marginRight: 8 }}
-            >
-              {option.label}
-            </Link>
-          ))}
-        </span>
+        {!useWorklist && (
+          <span className="label-variants no-print">
+            Состав:{' '}
+            {LABEL_VARIANTS.map((option) => (
+              <Link
+                key={option.id}
+                href={`/admin/companies/${companyId}/assets/labels?${labelQuery({
+                  sheet: useSheet ? 'a4' : useRoll ? 'roll' : undefined,
+                  variant: option.id,
+                  widthMm: useRoll ? roll.widthMm : undefined,
+                  heightMm: useRoll ? roll.heightMm : undefined,
+                  startCell: useSheet && start.ok ? start.cell : undefined,
+                })}`}
+                style={{ fontWeight: option.id === variant ? 700 : 400, marginRight: 8 }}
+              >
+                {option.label}
+              </Link>
+            ))}
+          </span>
+        )}
         <span className="label-hint">
           Наклеек к печати: {printable.length} из {ids.length} выбранных.
           {useRoll
-            ? ` Лента ${roll.widthMm}×${roll.heightMm} мм${roll.widthMm > roll.heightMm ? ', альбомная' : ''}: ${rollLabelPageCount(printable.length)} стр., одна этикетка на страницу.`
+            ? ` Лента ${roll.widthMm}×${roll.heightMm} мм${roll.widthMm > roll.heightMm ? ', альбомная' : ''}: ${rollLabelPageCount(printable.length)} стр., одна этикетка на страницу, без полей, подряд. В драйвере принтера включите носитель «этикетка с зазором» и масштаб 100%.`
+            : useWorklist
+              ? ` Лист наклеивания: ${worklistPages?.length ?? 0} стр. A4 альбомная, по ${WORKLIST_ROWS_PER_PAGE} строк. Для печати человеку без доступа в программу.`
             : useSheet
               ? ` Лист А4: ${A4_SHEET.columns}×${A4_SHEET.rows} = ${A4_SHEET.perPage} на страницу, поля ${A4_SHEET.marginMm} мм.${
                   start.ok && start.cell > 1
@@ -270,6 +303,77 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
         <p className="no-print">
           Печатать нечего: ни у одного выбранного устройства нет подтверждённого постоянного номера.
         </p>
+      ) : useWorklist ? (
+        worklistPages?.map((page, pageIndex) => (
+          <section className="worklist-page" key={`worklist-${pageIndex}`}>
+            <header className="worklist-head">
+              <h1>Лист наклеивания</h1>
+              <div className="worklist-meta">
+                Партия: {printable.length} наклеек · Лист {pageIndex + 1} из {worklistPages.length} · {printedOn}
+              </div>
+            </header>
+            <table className="worklist-table">
+              <colgroup>
+                <col style={{ width: '8mm' }} />
+                <col style={{ width: '26mm' }} />
+                <col style={{ width: '24mm' }} />
+                <col style={{ width: '44mm' }} />
+                <col style={{ width: '36mm' }} />
+                <col style={{ width: '38mm' }} />
+                <col style={{ width: '34mm' }} />
+                <col style={{ width: '16mm' }} />
+                <col style={{ width: '16mm' }} />
+                <col style={{ width: '39mm' }} />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th className="worklist-center">№</th>
+                  <th>Код</th>
+                  <th>Что это</th>
+                  <th>Модель</th>
+                  <th>Серийный №</th>
+                  <th>Место</th>
+                  <th>Ответственный</th>
+                  <th className="worklist-center">Наклеено</th>
+                  <th className="worklist-center">Не совпало</th>
+                  <th>Комментарий</th>
+                </tr>
+              </thead>
+              <tbody>
+                {page.map((label, rowIndex) => (
+                  <tr key={label.id}>
+                    <td className="worklist-center">{pageIndex * WORKLIST_ROWS_PER_PAGE + rowIndex + 1}</td>
+                    <td>
+                      <div className="worklist-code">{label.code}</div>
+                    </td>
+                    <td>{label.kindLabel || '—'}</td>
+                    <td>{label.modelLine || '—'}</td>
+                    <td>
+                      <div className="worklist-serial">{label.serial || '—'}</div>
+                    </td>
+                    <td>{label.location || '—'}</td>
+                    <td>{label.employee || '—'}</td>
+                    <td className="worklist-center">
+                      <span className="worklist-check" aria-hidden="true" />
+                    </td>
+                    <td className="worklist-center">
+                      <span className="worklist-check" aria-hidden="true" />
+                    </td>
+                    <td />
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {pageIndex === worklistPages.length - 1 && (
+              <>
+                <div className="worklist-sign">
+                  Исполнитель: <span /> Подпись: <span /> Дата: <span />
+                </div>
+                <p className="worklist-note">Отметьте наклеенные и несовпавшие позиции, замечания запишите в колонке «Комментарий».</p>
+              </>
+            )}
+          </section>
+        ))
       ) : useSheet ? (
         sheetPages && (
           <div
@@ -291,8 +395,9 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
                     <EquipmentLabel
                       key={slot.item.id}
                       code={slot.item.code}
-                      layoutName={slot.item.layoutName}
+                      kindLabel={slot.item.kindLabel}
                       modelLine={slot.item.modelLine}
+                      serial={slot.item.serial}
                       qr={qrSvgPath(slot.item.qrValue)}
                       qrValue={slot.item.qrValue}
                       variant={variant}
@@ -308,8 +413,9 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
             <EquipmentLabel
               key={label.id}
               code={label.code}
-              layoutName={label.layoutName}
+              kindLabel={label.kindLabel}
               modelLine={label.modelLine}
+              serial={label.serial}
               qr={qrSvgPath(label.qrValue)}
               qrValue={label.qrValue}
               variant={variant}

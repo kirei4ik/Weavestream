@@ -169,6 +169,15 @@ export function TypeListBulkActions({
             'noopener,noreferrer',
           );
         }}
+        onPrintWorklist={() => {
+          const ids = confirmedVisibleIds(visibleIds, selectedIds);
+          if (ids.length === 0) return;
+          window.open(
+            `${basePath}/assets/labels?ids=${encodeURIComponent(ids.join(','))}&sheet=worklist&auto=1`,
+            '_blank',
+            'noopener,noreferrer',
+          );
+        }}
       />
       {copyOpen && (
         <CopyAssetsDialog
@@ -198,6 +207,7 @@ function LayoutBulkBar({
   onPurge,
   onClear,
   onPrint,
+  onPrintWorklist,
 }: {
   totalSelected: number;
   visibleSelected: number;
@@ -213,6 +223,7 @@ function LayoutBulkBar({
   onPurge: () => void;
   onClear: () => void;
   onPrint: () => void;
+  onPrintWorklist: () => void;
 }) {
   const [purgeOpen, setPurgeOpen] = useState(false);
   const [purgeText, setPurgeText] = useState('');
@@ -252,15 +263,26 @@ function LayoutBulkBar({
         </span>
         <span style={{ flex: 1 }} />
         {canPrintLabels && (
-          <Btn
-            kind="outline"
-            size="sm"
-            icon={Icon.tag}
-            disabled={visibleSelected === 0 || pending}
-            onClick={onPrint}
-          >
-            Печать этикеток
-          </Btn>
+          <>
+            <Btn
+              kind="outline"
+              size="sm"
+              icon={Icon.tag}
+              disabled={visibleSelected === 0 || pending}
+              onClick={onPrint}
+            >
+              Печать этикеток
+            </Btn>
+            <Btn
+              kind="outline"
+              size="sm"
+              icon={Icon.doc}
+              disabled={visibleSelected === 0 || pending}
+              onClick={onPrintWorklist}
+            >
+              Лист наклеивания
+            </Btn>
+          </>
         )}
         <Btn
           kind="outline"

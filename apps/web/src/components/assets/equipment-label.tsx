@@ -22,18 +22,88 @@ export function parseLabelVariant(raw: unknown): LabelVariant {
   return raw === 'short' || raw === 'code' ? raw : 'full';
 }
 
+type LabelFieldMeta = { slug: string; options?: Record<string, unknown> };
+
+/**
+ * Human device kind from the asset's `kind` DROPDOWN value: the option label
+ * without the dictionary code prefix, so «MON — Монитор» prints as «Монитор».
+ * The layout name is never placed on a sticker.
+ */
+export function equipmentKindLabel(
+  fields: readonly LabelFieldMeta[],
+  fieldValues: Record<string, unknown>,
+): string {
+  const raw = fieldValues['kind'];
+  if (typeof raw !== 'string' || raw.trim() === '') return '';
+  const slug = raw.trim();
+  const field = fields.find((entry) => entry.slug === 'kind');
+  const choices = (field?.options as { choices?: unknown } | undefined)?.choices;
+  let label = slug;
+  if (Array.isArray(choices)) {
+    const hit = choices.find(
+      (choice) =>
+        !!choice &&
+        typeof choice === 'object' &&
+        (choice as { slug?: unknown }).slug === slug &&
+        typeof (choice as { label?: unknown }).label === 'string',
+    ) as { label?: string } | undefined;
+    if (hit?.label) label = hit.label;
+  }
+  const dash = label.lastIndexOf('—');
+  if (dash >= 0) {
+    const tail = label.slice(dash + 1).trim();
+    if (tail) label = tail;
+  }
+  return label.trim();
+}
+
+/** Serial number from the `serial` field, trimmed; empty when missing. */
+export function equipmentSerial(fieldValues: Record<string, unknown>): string {
+  const raw = fieldValues['serial'];
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
+/**
+ * Resolved display name for an asset reference field (`location`, `employee`)
+ * from the references map the API returns with the card. A hard-deleted or
+ * unreadable referent is left blank instead of printing a raw UUID.
+ */
+export function equipmentReferenceText(
+  fieldValues: Record<string, unknown>,
+  references: Record<string, { name?: unknown } | undefined>,
+  slug: 'location' | 'employee',
+): string {
+  const raw = fieldValues[slug];
+  const values = Array.isArray(raw) ? raw : [raw];
+  const names = values
+    .map((value) => {
+      if (typeof value !== 'string') return '';
+      const key = value.trim();
+      if (!key) return '';
+      const hit = references[key];
+      if (hit && typeof hit.name === 'string' && hit.name.trim()) return hit.name.trim();
+      return /^[0-9a-f-]{36}$/i.test(key) ? '' : key;
+    })
+    .filter(Boolean);
+  return names.join(', ');
+}
+
 export function EquipmentLabel({
   code,
-  layoutName,
+  kindLabel,
   modelLine,
+  serial,
   qr,
   qrValue,
   variant = 'full',
   frame,
 }: {
   code: string;
-  layoutName: string;
+  /** Device kind from the `kind` field, e.g. «Монитор». Empty when unknown. */
+  kindLabel: string;
   modelLine: string;
+  /** Serial number from the `serial` field. Shown only in the full variant. */
+  serial: string;
   qr: { size: number; path: string };
   qrValue: string;
   variant?: LabelVariant;
@@ -44,8 +114,9 @@ export function EquipmentLabel({
     <section className={frame === 'roll' ? 'label-sheet roll-label' : 'label-sheet'} aria-label={`Наклейка ${code}`}>
       <div className="label-text">
         <div className={variant === 'code' ? 'label-code label-code-only' : 'label-code'}>{code}</div>
-        {variant !== 'code' && <div className="label-type">{layoutName}</div>}
+        {variant !== 'code' && kindLabel && <div className="label-type">{kindLabel}</div>}
         {variant === 'full' && modelLine && <div className="label-model">{modelLine}</div>}
+        {variant === 'full' && serial && <div className="label-serial">Серийный № {serial}</div>}
       </div>
       <div className="label-qr">
         <svg viewBox={`0 0 ${qr.size} ${qr.size}`} role="img" aria-label={`QR ${qrValue}`} shapeRendering="crispEdges">
@@ -99,8 +170,10 @@ export const ROLL_DEFAULT = { widthMm: 60, heightMm: 40 } as const;
 export const ROLL_PRESETS: readonly { widthMm: number; heightMm: number; label: string }[] = [
   { widthMm: 60, heightMm: 40, label: '60×40' },
   { widthMm: 58, heightMm: 40, label: '58×40' },
+  { widthMm: 57, heightMm: 39, label: '57×39' },
   { widthMm: 50, heightMm: 30, label: '50×30' },
   { widthMm: 40, heightMm: 30, label: '40×30' },
+  { widthMm: 30, heightMm: 20, label: '30×20' },
 ];
 export const ROLL_LIMITS = { minMm: 10, maxWidthMm: 210, maxHeightMm: 300 } as const;
 
@@ -144,15 +217,45 @@ export function rollLabelPageCount(count: number): number {
 }
 
 /**
- * Screen and print rules for a thermal roll. The 50×30 profile locks the
- * QR box to a square. `@page` size is the sticker itself, with no extra
- * margin the printer could use to clip the code.
+ * Geometry of one roll sticker. The 50×30 profile keeps its documented 22 mm
+ * QR. Smaller stock (for example 30×20) shrinks the QR and leaves at least
+ * 12 mm for the text column, so the symbol and text never overflow the page.
+ */
+export function rollLabelMetrics(size: { widthMm: number; heightMm: number }): {
+  paddingMm: number;
+  gapMm: number;
+  qrMm: number;
+  compact: boolean;
+} {
+  const fitted = isLabel50x30(size);
+  const compact = !fitted && (size.heightMm <= 22 || size.widthMm <= 34);
+  const paddingMm = fitted ? LABEL_PROFILE_50X30.paddingMm : compact ? 1 : 2;
+  const gapMm = fitted ? LABEL_PROFILE_50X30.gapMm : compact ? 1 : 3;
+  const usableWidth = size.widthMm - 2 * paddingMm;
+  const usableHeight = size.heightMm - 2 * paddingMm;
+  const qrMm = fitted
+    ? LABEL_PROFILE_50X30.qrMm
+    : Math.max(4, Math.min(22, usableHeight, usableWidth - 12));
+  return { paddingMm, gapMm, qrMm, compact };
+}
+
+/**
+ * Screen and print rules for a thermal roll. The QR box is always a square.
+ * `@page` size is the sticker itself, with no extra margin the printer could
+ * use to clip the code.
  */
 export function rollLabelCss(size: { widthMm: number; heightMm: number }): string {
-  const fitted = isLabel50x30(size);
-  const padding = fitted ? LABEL_PROFILE_50X30.paddingMm : 2;
-  const gap = fitted ? LABEL_PROFILE_50X30.gapMm : 3;
-  const qr = fitted ? LABEL_PROFILE_50X30.qrMm : 22;
+  const { paddingMm: padding, gapMm: gap, qrMm: qr, compact } = rollLabelMetrics(size);
+  const compactCss = compact
+    ? `
+    .label-sheet.roll-label { line-height: 1.1; }
+    .label-sheet.roll-label .label-code { font-size: 7pt; }
+    .label-sheet.roll-label .label-code-only { font-size: 10pt; }
+    .label-sheet.roll-label .label-type { font-size: 5pt; margin-top: 0.3mm; letter-spacing: .02em; }
+    .label-sheet.roll-label .label-model { font-size: 5pt; margin-top: 0.3mm; }
+    .label-sheet.roll-label .label-serial { font-size: 4.5pt; margin-top: 0.2mm; }
+  `
+    : '';
   return `
     .label-sheet.roll-label {
       width: ${size.widthMm}mm;
@@ -165,7 +268,7 @@ export function rollLabelCss(size: { widthMm: number; heightMm: number }): strin
     .label-sheet.roll-label .label-qr {
       width: ${qr}mm;
       height: ${qr}mm;
-    }
+    }${compactCss}
     @media print {
       @page { size: ${size.widthMm}mm ${size.heightMm}mm; margin: 0; }
       .label-page { padding: 0; }
@@ -298,7 +401,7 @@ export function cellOriginMm(
 /** Query string for the bulk label page. A start of 1 is omitted so it is not carried forward. */
 export function bulkLabelsQuery(options: {
   ids: string;
-  sheet?: 'a4' | 'roll';
+  sheet?: 'a4' | 'roll' | 'worklist';
   variant?: LabelVariant;
   widthMm?: number;
   heightMm?: number;
@@ -316,6 +419,27 @@ export function bulkLabelsQuery(options: {
     params.set('start', String(options.startCell));
   }
   return params.toString();
+}
+
+/** Rows on one printed A4 landscape worklist page. */
+export const WORKLIST_ROWS_PER_PAGE = 16;
+
+/**
+ * Split the same batch that was printed on stickers into A4 worklist pages.
+ * No empty trailing page is added; zero items produce zero pages.
+ */
+export function layoutWorklistPages<T>(
+  items: readonly T[],
+  perPage: number = WORKLIST_ROWS_PER_PAGE,
+): T[][] {
+  if (!Number.isInteger(perPage) || perPage < 1) {
+    throw new RangeError(`perPage must be a positive integer, got ${String(perPage)}`);
+  }
+  const pages: T[][] = [];
+  for (let start = 0; start < items.length; start += perPage) {
+    pages.push(items.slice(start, start + perPage));
+  }
+  return pages;
 }
 
 /** Fails when the profile cannot fit — callers must not print a clipped sheet. */
@@ -342,13 +466,14 @@ export const LABEL_PRINT_CSS = `
   .label-sheet {
     width: 60mm; min-height: 40mm; padding: 3mm; box-sizing: border-box;
     border: 1px solid #111; display: flex; gap: 3mm; align-items: center;
-    background: #fff;
+    background: #fff; color: #111;
   }
   .label-text { flex: 1 1 auto; min-width: 0; }
   .label-code { font-size: 12pt; font-weight: 700; letter-spacing: .02em; word-break: break-all; }
   .label-code-only { font-size: 15pt; }
   .label-type { font-size: 8pt; text-transform: uppercase; letter-spacing: .06em; color: #333; margin-top: 1mm; }
   .label-model { font-size: 8pt; color: #111; margin-top: 1mm; overflow-wrap: anywhere; hyphens: auto; }
+  .label-serial { font-size: 7.5pt; color: #111; margin-top: 0.5mm; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, monospace; }
   .label-qr { flex: 0 0 auto; width: 22mm; height: 22mm; }
   .label-qr svg { display: block; width: 100%; height: 100%; }
   /* A4 sheet grid (task 04): cells flow left to right, row by row; one
@@ -365,5 +490,43 @@ export const LABEL_PRINT_CSS = `
     .label-grid .label-sheet { break-after: auto; }
     .label-sheet-page { page-break-after: always; break-after: page; margin-bottom: 0; }
     .label-sheet-page:last-of-type { page-break-after: auto; break-after: auto; }
+  }
+`;
+
+
+/**
+ * A4 landscape worklist for the people who stick the printed labels on
+ * devices. It repeats the batch rows with human-readable identifiers, free
+ * cells for «наклеено» / «не совпало» and a handwritten comment column, so a
+ * person without an app account can return the filled sheet.
+ */
+export const LABEL_WORKLIST_CSS = `
+  .worklist-page {
+    width: 297mm; min-height: 210mm; padding: 8mm; box-sizing: border-box;
+    margin: 0 auto 8mm; background: #fff; color: #111;
+    font-family: system-ui, sans-serif; font-size: 8pt;
+  }
+  .worklist-head { display: flex; justify-content: space-between; align-items: baseline; gap: 6mm; margin-bottom: 3mm; }
+  .worklist-head h1 { margin: 0; font-size: 14pt; }
+  .worklist-meta { font-size: 8pt; color: #333; }
+  .worklist-table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+  .worklist-table th, .worklist-table td { border: 0.2mm solid #111; padding: 1mm 1.2mm; vertical-align: middle; text-align: left; }
+  .worklist-table th { font-size: 7pt; font-weight: 700; background: #f2f2f2; }
+  .worklist-table tbody tr { height: 8.5mm; }
+  .worklist-code { font-family: ui-monospace, SFMono-Regular, monospace; font-weight: 700; font-size: 7.5pt; word-break: break-all; }
+  .worklist-serial { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 7pt; overflow-wrap: anywhere; }
+  .worklist-center { text-align: center !important; }
+  .worklist-check { display: inline-block; width: 4mm; height: 4mm; border: 0.3mm solid #111; vertical-align: middle; }
+  .worklist-sign { display: flex; align-items: flex-end; gap: 3mm; margin-top: 4mm; font-size: 9pt; }
+  .worklist-sign span { flex: 1; display: inline-block; min-width: 30mm; height: 6mm; border-bottom: 0.2mm solid #111; }
+  .worklist-note { margin: 2mm 0 0; font-size: 7.5pt; color: #333; }
+  @media print {
+    @page { size: A4 landscape; margin: 8mm; }
+    .worklist-page {
+      width: auto; max-width: none; min-height: 0; margin: 0; padding: 0;
+      break-after: page; page-break-after: always;
+    }
+    .worklist-page:last-of-type { break-after: auto; page-break-after: auto; }
+    .worklist-table tr { break-inside: avoid; page-break-inside: avoid; }
   }
 `;
