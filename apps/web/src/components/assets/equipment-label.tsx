@@ -482,6 +482,20 @@ export const LABEL_PRINT_CSS = `
   .label-cell-empty { min-height: var(--cell-h); }
   @media print {
     @page { margin: 8mm; }
+    /* A label page renders inside the company shell. On a narrow thermal
+       page the shell's mobile media query matches, so without this the
+       top bar and sidebar print above the sticker. Neutralise the shell
+       for label printing only; ordinary pages keep their shell. */
+    html:has(.label-page), body:has(.label-page) { height: auto !important; overflow: visible !important; background: #fff !important; }
+    body:has(.label-page) .company-shell-root {
+      display: block !important; height: auto !important; min-height: 0 !important;
+      overflow: visible !important; background: #fff !important;
+    }
+    body:has(.label-page) .company-shell-root > aside,
+    body:has(.label-page) .company-shell-root .mobile-only { display: none !important; }
+    body:has(.label-page) .company-shell-root > main.scroll {
+      display: block !important; overflow: visible !important; height: auto !important; min-height: 0 !important;
+    }
     .label-page { padding: 0; }
     .no-print { display: none !important; }
     /* One sticker per printed page until task 04 adds the A4 grid. */

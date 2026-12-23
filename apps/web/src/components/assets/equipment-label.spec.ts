@@ -81,6 +81,13 @@ describe('label composition', () => {
     expect(LABEL_PRINT_CSS).toContain('background: #fff; color: #111;');
     expect(LABEL_PRINT_CSS).toContain('.label-serial');
   });
+
+  it('hides the company shell and mobile bar when printing labels', () => {
+    expect(LABEL_PRINT_CSS).toContain('body:has(.label-page) .company-shell-root');
+    expect(LABEL_PRINT_CSS).toContain('body:has(.label-page) .company-shell-root > aside');
+    expect(LABEL_PRINT_CSS).toContain('body:has(.label-page) .company-shell-root .mobile-only');
+    expect(LABEL_PRINT_CSS).toContain('body:has(.label-page) .company-shell-root > main.scroll');
+  });
 });
 
 describe('50×30 label profile', () => {

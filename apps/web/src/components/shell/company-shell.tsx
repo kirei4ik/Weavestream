@@ -372,7 +372,7 @@ export function CompanyShell({
       scopedCompany={{ id: company.id, name: company.name }}
       defaults={me.searchDefaults}
     >
-      <div style={{ display: 'flex', height: '100vh', background: 'var(--bg)' }}>
+      <div className="company-shell-root" style={{ display: 'flex', height: '100vh', background: 'var(--bg)' }}>
         <Sidebar
           workspace={sidebarWorkspace}
           sections={sections}
