@@ -127,6 +127,38 @@ export function sharedTabularFields(layouts: readonly LayoutSummary[]): LayoutFi
   return shared.sort((a, b) => a.name.localeCompare(b.name) || a.slug.localeCompare(b.slug));
 }
 
+/**
+ * Fields offered in All assets filters: every slug with one compatible
+ * definition across the layouts that have it. Unlike `sharedTabularFields`
+ * (which is for columns that must exist everywhere), a field present on only
+ * some layouts — such as `location` on equipment layouts — is still usable:
+ * the list API already resolves a slug across every layout that defines it.
+ */
+export function unionTabularFields(layouts: readonly LayoutSummary[]): LayoutFieldSummary[] {
+  const bySlug = new Map<
+    string,
+    { field: LayoutFieldSummary; signature: string; conflict: boolean }
+  >();
+  for (const layout of layouts) {
+    const seen = new Set<string>();
+    for (const field of layout.fields) {
+      if (field.archivedAt || !canShowInTable(field.fieldType) || seen.has(field.slug)) continue;
+      seen.add(field.slug);
+      const signature = fieldSignature(field);
+      const existing = bySlug.get(field.slug);
+      if (!existing) {
+        bySlug.set(field.slug, { field, signature, conflict: false });
+      } else if (existing.signature !== signature) {
+        existing.conflict = true;
+      }
+    }
+  }
+  return Array.from(bySlug.values())
+    .filter((entry) => !entry.conflict)
+    .map((entry) => entry.field)
+    .sort((a, b) => a.name.localeCompare(b.name) || a.slug.localeCompare(b.slug));
+}
+
 export function loadColumnPrefs(
   storage: Pick<Storage, 'getItem'>,
   key: string,

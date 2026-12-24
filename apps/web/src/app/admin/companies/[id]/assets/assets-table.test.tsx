@@ -132,6 +132,27 @@ beforeEach(() => {
   window.open = jest.fn();
 });
 
+describe('AssetsTable cross-layout filters', () => {
+  it('offers a location filter even when only some layouts define it', () => {
+    const location: LayoutFieldSummary = {
+      ...baseField,
+      id: 'f-location',
+      name: 'Location',
+      slug: 'location',
+      fieldType: 'ASSET_REFERENCE',
+      options: { targetLayoutId: 'l-locations' },
+    };
+    const devicesWithLocation = makeLayout('l-devices', 'custom_devices', [
+      baseField,
+      inventoryField,
+      location,
+    ]);
+    renderTable([makeRow('a-1', 'Laptop', devicesWithLocation)], [devicesWithLocation, people]);
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+    expect(screen.getByRole('option', { name: 'Location' })).toBeInTheDocument();
+  });
+});
+
 describe('AssetsTable label printing', () => {
   it('hides print when the selected layout has no active inventory_no', () => {
     renderTable([makeRow('a-1', 'Alice', people)], [devices, people]);

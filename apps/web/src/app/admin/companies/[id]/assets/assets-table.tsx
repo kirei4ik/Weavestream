@@ -40,6 +40,7 @@ import {
   loadColumnPrefs,
   saveColumnPrefs,
   sharedTabularFields,
+  unionTabularFields,
   visibleColumnIds,
   type AssetColumnPrefs,
 } from '../../../../../lib/asset-column-prefs';
@@ -116,10 +117,16 @@ export function AssetsTable({
   );
   const offeredFields = useMemo(() => {
     // No layout: only slugs with one signature on every layout. A mixed
-    // status (or any other conflicting field) is not a column and not a filter.
+    // status (or any other conflicting field) is not a column.
     const source = activeLayout
       ? activeLayout.fields
       : sharedTabularFields(layouts);
+    return source.filter((field) => field.archivedAt == null && canShowInTable(field.fieldType));
+  }, [activeLayout, layouts]);
+  const filterFields = useMemo(() => {
+    // Filters work across layouts, so a field that exists on only some types
+    // (for example `location` across equipment layouts) is still offered.
+    const source = activeLayout ? activeLayout.fields : unionTabularFields(layouts);
     return source.filter((field) => field.archivedAt == null && canShowInTable(field.fieldType));
   }, [activeLayout, layouts]);
   const systemColumnIds = ['name', 'layout', 'primary', 'source', 'updated'];
@@ -651,7 +658,7 @@ export function AssetsTable({
         />
         <AssetFiltersButton
           companyId={companyId}
-          fields={offeredFields.filter((field) => isServerFilterableField(field))}
+          fields={filterFields.filter((field) => isServerFilterableField(field))}
           active={Object.keys(fieldFilters).length + Object.keys(presenceFilters).length > 0}
           onApply={(draft) => pushParams(fieldFilterChange(draft))}
           onClear={() => {

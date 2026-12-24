@@ -5,6 +5,7 @@ import {
   readColumnPrefs,
   saveColumnPrefs,
   sharedTabularFields,
+  unionTabularFields,
 } from './asset-column-prefs';
 
 function field(partial: Pick<LayoutFieldSummary, 'id' | 'name' | 'slug' | 'fieldType'> & {
@@ -104,6 +105,21 @@ describe('shared tabular fields', () => {
       layout('b', [serial, statusB, file]),
     ]);
     expect(shared.map((item) => item.slug)).toEqual(['serial']);
+  });
+
+  it('offers a slug that exists on only some layouts for filters, but not conflicting ones', () => {
+    const location = field({
+      id: '5',
+      name: 'Location',
+      slug: 'location',
+      fieldType: 'ASSET_REFERENCE',
+      options: { targetLayoutId: 'layout-locations' },
+    });
+    const union = unionTabularFields([
+      layout('a', [serial, location, statusA]),
+      layout('b', [serial, statusB]),
+    ]);
+    expect(union.map((item) => item.slug)).toEqual(['location', 'serial']);
   });
 
   it('marks composites and multi-links as not sortable', () => {
