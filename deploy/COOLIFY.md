@@ -41,10 +41,6 @@ EQUIPMENT_REGISTRY_TOKEN=<openssl rand -hex 24>
 # необязательно: по умолчанию https://it.profitreid.ru/go/equipment
 # EQUIPMENT_ID_BASE_URL=https://it.profitreid.ru/go/equipment
 
-# лента термопринтера (задача 04), мм — можно менять без пересборки
-LABEL_ROLL_WIDTH_MM=60
-LABEL_ROLL_HEIGHT_MM=40
-
 # версия, которая печатается на странице входа и в образ
 WEAVESTREAM_VERSION=1.16.1-ws
 ```

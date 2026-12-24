@@ -165,9 +165,6 @@ services:
       EQUIPMENT_REGISTRY_URL: http://registry:30310
       EQUIPMENT_REGISTRY_TOKEN: ${EQUIPMENT_REGISTRY_TOKEN}
       EQUIPMENT_ID_BASE_URL: ${EQUIPMENT_ID_BASE_URL:-https://it.profitreid.ru/go/equipment}
-      # Thermal roll label size (task 04), millimetres; default 60×40.
-      LABEL_ROLL_WIDTH_MM: ${LABEL_ROLL_WIDTH_MM:-60}
-      LABEL_ROLL_HEIGHT_MM: ${LABEL_ROLL_HEIGHT_MM:-40}
     depends_on:
       api:
         condition: service_healthy

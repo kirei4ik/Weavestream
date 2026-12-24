@@ -16,6 +16,7 @@ import {
   A4_SHEET,
   assertSheetFits,
   bulkLabelsQuery,
+  effectiveLabelVariant,
   EquipmentLabel,
   equipmentKindLabel,
   equipmentReferenceText,
@@ -32,6 +33,7 @@ import {
   resolveRollSize,
   rollLabelCss,
   rollLabelPageCount,
+  rollLabelSupportsFull,
   ROLL_PRESETS,
 } from '../../../../../../components/assets/equipment-label';
 import { assetHasActiveInventoryNo } from '../../../../../../lib/inventory-no';
@@ -63,22 +65,23 @@ type PageProps = {
 export default async function BulkLabelsPage({ params, searchParams }: PageProps) {
   const { id: companyId } = await params;
   const { ids: idsParam, auto, sheet, variant: variantParam, w, h, start: startParam, profile } = await searchParams;
-  const variant = parseLabelVariant(variantParam);
-  // `sheet=a4` lays the same stickers out on A4 self-adhesive sheets (task 04);
-  // `sheet=roll` targets a thermal roll printer: the page itself is one label
-  // (60×40 mm, zero margins) so labels print one after another without gaps.
-  // The default stays one sticker per printed page (task 02).
+  const requestedVariant = parseLabelVariant(variantParam);
+  // The roll is the default print surface. `sheet=a4` lays the same stickers
+  // out on A4 self-adhesive sheets; `sheet=worklist` prints the paper checklist.
   const useSheet = sheet === 'a4';
   const useWorklist = sheet === 'worklist';
-  const useRoll = !useSheet && !useWorklist && (sheet === 'roll' || profile === LABEL_PROFILE_50X30.id);
+  const useRoll = !useSheet && !useWorklist;
   if (useSheet) assertSheetFits(A4_SHEET);
-  // Размер ленты: именованный профиль 50×30, иначе ?w=&h=, иначе переменные
-  // деплоя, иначе 60×40. Сдвиг ячейки относится только к листу А4.
+  // Roll size: legacy ?profile=50x30, then ?w=&h=, otherwise 57×39. The
+  // deployment env vars are not used here because the UI offers fixed stock.
   const roll = profile === LABEL_PROFILE_50X30.id
     ? { widthMm: LABEL_PROFILE_50X30.widthMm, heightMm: LABEL_PROFILE_50X30.heightMm }
-    : useRoll
-      ? resolveRollSize({ w, h }, { widthMm: process.env.LABEL_ROLL_WIDTH_MM, heightMm: process.env.LABEL_ROLL_HEIGHT_MM })
-      : { widthMm: A4_SHEET.cellWidthMm, heightMm: A4_SHEET.cellHeightMm };
+    : resolveRollSize({ w, h });
+  const supportsFull = rollLabelSupportsFull(roll);
+  const variant = useRoll ? effectiveLabelVariant(roll, requestedVariant) : requestedVariant;
+  const availableVariants = useRoll && !supportsFull
+    ? LABEL_VARIANTS.filter((option) => option.id !== 'full')
+    : LABEL_VARIANTS;
   const start = useSheet ? parseStartCell(startParam, A4_SHEET.perPage) : { ok: true as const, cell: 1 };
   const labelQuery = (options: { sheet?: 'a4' | 'roll' | 'worklist'; variant?: typeof variant; widthMm?: number; heightMm?: number; startCell?: number }) =>
     bulkLabelsQuery({
@@ -182,35 +185,26 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
       <div className="label-toolbar no-print">
         <LabelPrintButton auto={auto === '1'} disabled={printable.length === 0 || !start.ok} />
         <Link href={`/admin/companies/${companyId}/assets`}>К списку</Link>
-        <div className="label-sheet-toggle no-print">
-          Раскладка:{' '}
-          <Link
-            href={`/admin/companies/${companyId}/assets/labels?${labelQuery({})}`}
-            style={{ fontWeight: !useSheet && !useRoll && !useWorklist ? 700 : 400, marginRight: 8 }}
-          >
-            По одной на страницу
-          </Link>
-          <Link
-            href={`/admin/companies/${companyId}/assets/labels?${labelQuery({ sheet: 'a4', startCell: start.ok ? start.cell : undefined })}`}
-            style={{ fontWeight: useSheet ? 700 : 400, marginRight: 8 }}
-          >
-            Лист А4
-          </Link>
-          <Link
-            href={`/admin/companies/${companyId}/assets/labels?${labelQuery({ sheet: 'roll', widthMm: roll.widthMm, heightMm: roll.heightMm })}`}
-            style={{ fontWeight: useRoll ? 700 : 400, marginRight: 8 }}
-          >
-            Лента
-          </Link>
-          <Link
-            href={`/admin/companies/${companyId}/assets/labels?${labelQuery({ sheet: 'worklist' })}`}
-            style={{ fontWeight: useWorklist ? 700 : 400, marginRight: 8 }}
-          >
-            Лист наклеивания
-          </Link>
-          {useRoll && (
-            <>
-              <span style={{ color: '#666', marginRight: 6 }}>размер, мм:</span>
+        <span className="label-hint">
+          Наклеек к печати: {printable.length} из {ids.length} выбранных.
+          {useRoll
+            ? ` Лента ${roll.widthMm}×${roll.heightMm} мм: ${rollLabelPageCount(printable.length)} стр., одна этикетка на страницу, без полей, масштаб 100%.${
+                supportsFull ? '' : ' Полная карточка не помещается — доступны «Краткая» и «Только код».'
+              }`
+            : useWorklist
+              ? ` Лист наклеивания: ${worklistPages?.length ?? 0} стр. A4 альбомная, по ${WORKLIST_ROWS_PER_PAGE} строк. Для печати человеку без доступа в программу.`
+              : ` Лист А4: ${A4_SHEET.columns}×${A4_SHEET.rows} = ${A4_SHEET.perPage} на страницу, поля ${A4_SHEET.marginMm} мм.${
+                  start.ok && start.cell > 1
+                    ? ` Первый лист начинается с ячейки ${start.cell}, следующие — с 1. Сдвиг не запоминается.`
+                    : ' Сдвиг ячейки действует только на этот первый лист.'
+                } Печать 100%, без колонтитулов.`}
+        </span>
+      </div>
+      <div className="label-toolbar no-print" style={{ marginTop: -8 }}>
+        {useRoll && (
+          <>
+            <span className="label-sheet-toggle no-print">
+              <span style={{ color: '#666' }}>Размер:</span>{' '}
               {ROLL_PRESETS.map((preset) => (
                 <Link
                   key={preset.label}
@@ -227,12 +221,28 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
                   {preset.label}
                 </Link>
               ))}
-              <span style={{ color: '#666', marginRight: 8 }}>
-                сейчас {roll.widthMm}×{roll.heightMm}
-              </span>
-            </>
-          )}
-          {useSheet && (
+            </span>
+            <span className="label-variants no-print">
+              <span style={{ color: '#666' }}>Состав:</span>{' '}
+              {availableVariants.map((option) => (
+                <Link
+                  key={option.id}
+                  href={`/admin/companies/${companyId}/assets/labels?${labelQuery({
+                    sheet: 'roll',
+                    variant: option.id,
+                    widthMm: roll.widthMm,
+                    heightMm: roll.heightMm,
+                  })}`}
+                  style={{ fontWeight: option.id === variant ? 700 : 400, marginRight: 8 }}
+                >
+                  {option.label}
+                </Link>
+              ))}
+            </span>
+          </>
+        )}
+        {useSheet && (
+          <>
             <form method="get" className="no-print" style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
               <input type="hidden" name="ids" value={idsParam ?? ''} />
               <input type="hidden" name="sheet" value="a4" />
@@ -252,41 +262,51 @@ export default async function BulkLabelsPage({ params, searchParams }: PageProps
               </label>
               <button type="submit">Применить</button>
             </form>
-          )}
-        </div>
-        {!useWorklist && (
-          <span className="label-variants no-print">
-            Состав:{' '}
-            {LABEL_VARIANTS.map((option) => (
-              <Link
-                key={option.id}
-                href={`/admin/companies/${companyId}/assets/labels?${labelQuery({
-                  sheet: useSheet ? 'a4' : useRoll ? 'roll' : undefined,
-                  variant: option.id,
-                  widthMm: useRoll ? roll.widthMm : undefined,
-                  heightMm: useRoll ? roll.heightMm : undefined,
-                  startCell: useSheet && start.ok ? start.cell : undefined,
-                })}`}
-                style={{ fontWeight: option.id === variant ? 700 : 400, marginRight: 8 }}
-              >
-                {option.label}
-              </Link>
-            ))}
-          </span>
+            <span className="label-variants no-print">
+              <span style={{ color: '#666' }}>Состав:</span>{' '}
+              {LABEL_VARIANTS.map((option) => (
+                <Link
+                  key={option.id}
+                  href={`/admin/companies/${companyId}/assets/labels?${labelQuery({
+                    sheet: 'a4',
+                    variant: option.id,
+                    startCell: start.ok ? start.cell : undefined,
+                  })}`}
+                  style={{ fontWeight: option.id === variant ? 700 : 400, marginRight: 8 }}
+                >
+                  {option.label}
+                </Link>
+              ))}
+            </span>
+          </>
         )}
-        <span className="label-hint">
-          Наклеек к печати: {printable.length} из {ids.length} выбранных.
-          {useRoll
-            ? ` Лента ${roll.widthMm}×${roll.heightMm} мм${roll.widthMm > roll.heightMm ? ', альбомная' : ''}: ${rollLabelPageCount(printable.length)} стр., одна этикетка на страницу, без полей, подряд. В драйвере принтера включите носитель «этикетка с зазором» и масштаб 100%.`
-            : useWorklist
-              ? ` Лист наклеивания: ${worklistPages?.length ?? 0} стр. A4 альбомная, по ${WORKLIST_ROWS_PER_PAGE} строк. Для печати человеку без доступа в программу.`
-            : useSheet
-              ? ` Лист А4: ${A4_SHEET.columns}×${A4_SHEET.rows} = ${A4_SHEET.perPage} на страницу, поля ${A4_SHEET.marginMm} мм.${
-                  start.ok && start.cell > 1
-                    ? ` Первый лист начинается с ячейки ${start.cell}, следующие — с 1. Сдвиг не запоминается.`
-                    : ' Сдвиг ячейки действует только на этот первый лист.'
-                } Печать 100%, без колонтитулов.`
-              : ' Одна наклейка на страницу.'}
+        <span className="label-sheet-toggle no-print">
+          <span style={{ color: '#666' }}>Формат:</span>{' '}
+          <Link
+            href={`/admin/companies/${companyId}/assets/labels?${labelQuery({
+              sheet: 'roll',
+              widthMm: roll.widthMm,
+              heightMm: roll.heightMm,
+            })}`}
+            style={{ fontWeight: useRoll ? 700 : 400, marginRight: 8 }}
+          >
+            Лента
+          </Link>
+          <Link
+            href={`/admin/companies/${companyId}/assets/labels?${labelQuery({
+              sheet: 'a4',
+              startCell: start.ok ? start.cell : undefined,
+            })}`}
+            style={{ fontWeight: useSheet ? 700 : 400, marginRight: 8 }}
+          >
+            Лист А4
+          </Link>
+          <Link
+            href={`/admin/companies/${companyId}/assets/labels?${labelQuery({ sheet: 'worklist' })}`}
+            style={{ fontWeight: useWorklist ? 700 : 400, marginRight: 8 }}
+          >
+            Лист наклеивания
+          </Link>
         </span>
       </div>
       {useSheet && !start.ok && (

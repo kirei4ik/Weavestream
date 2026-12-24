@@ -13,6 +13,7 @@ import {
 import { lookupAssetCodes, normalizeEquipmentCode } from '../../../../../../../lib/equipment-registry-client';
 import { qrSvgPath } from '../../../../../../../lib/qr-svg';
 import {
+  effectiveLabelVariant,
   EquipmentLabel,
   equipmentKindLabel,
   equipmentSerial,
@@ -23,6 +24,8 @@ import {
   parseLabelVariant,
   resolveRollSize,
   rollLabelCss,
+  rollLabelSupportsFull,
+  ROLL_DEFAULT,
   ROLL_PRESETS,
 } from '../../../../../../../components/assets/equipment-label';
 import { assetHasActiveInventoryNo } from '../../../../../../../lib/inventory-no';
@@ -68,14 +71,19 @@ function LabelUnavailable({ companyId, assetId, reason }: { companyId: string; a
 export default async function EquipmentLabelPage({ params, searchParams }: PageProps) {
   const { id: companyId, assetId } = await params;
   const { auto, variant: variantParam, profile, w, h } = await searchParams;
-  const variant = parseLabelVariant(variantParam);
+  const requestedVariant = parseLabelVariant(variantParam);
   const roll =
     profile === LABEL_PROFILE_50X30.id
       ? { widthMm: LABEL_PROFILE_50X30.widthMm, heightMm: LABEL_PROFILE_50X30.heightMm }
       : w != null || h != null
         ? resolveRollSize({ w, h })
-        : null;
-  const roll50 = roll !== null && roll.widthMm === 50 && roll.heightMm === 30;
+        : { widthMm: ROLL_DEFAULT.widthMm, heightMm: ROLL_DEFAULT.heightMm };
+  const supportsFull = rollLabelSupportsFull(roll);
+  const variant = effectiveLabelVariant(roll, requestedVariant);
+  const availableVariants = supportsFull
+    ? LABEL_VARIANTS
+    : LABEL_VARIANTS.filter((option) => option.id !== 'full');
+  const roll50 = roll.widthMm === 50 && roll.heightMm === 30;
 
   // Session and asset access are checked before anything else: `getAsset`
   // calls the API with this session's cookie, so a revoked operator gets the
@@ -154,16 +162,20 @@ export default async function EquipmentLabelPage({ params, searchParams }: PageP
   return (
     <main className="label-page">
       <style>{LABEL_PRINT_CSS}</style>
-      {roll && <style>{rollLabelCss(roll)}</style>}
+      <style>{rollLabelCss(roll)}</style>
       <div className="label-toolbar no-print">
         <LabelPrintButton auto={auto === '1'} />
         <Link href={`/admin/companies/${companyId}/assets/${assetId}`}>К карточке</Link>
+        <span className="label-hint">
+          Предпросмотр совпадает с печатью. Личные данные на наклейку не выводятся.
+          {supportsFull ? '' : ' На этом размере полная карточка не помещается.'}
+        </span>
+      </div>
+      <div className="label-toolbar no-print" style={{ marginTop: -8 }}>
         <span className="label-sheet-toggle no-print">
-          Формат:{' '}
+          <span style={{ color: '#666' }}>Размер:</span>{' '}
           {ROLL_PRESETS.map((preset) => {
-            const active = roll
-              ? roll.widthMm === preset.widthMm && roll.heightMm === preset.heightMm
-              : preset.widthMm === 60 && preset.heightMm === 40;
+            const active = roll.widthMm === preset.widthMm && roll.heightMm === preset.heightMm;
             return (
               <Link
                 key={preset.label}
@@ -174,25 +186,19 @@ export default async function EquipmentLabelPage({ params, searchParams }: PageP
               </Link>
             );
           })}
-          {roll && (
-            <span style={{ color: '#666', marginRight: 8 }}>
-              сейчас {roll.widthMm}×{roll.heightMm}
-            </span>
-          )}
         </span>
         <span className="label-variants no-print">
-          Состав:{' '}
-          {LABEL_VARIANTS.map((option) => (
+          <span style={{ color: '#666' }}>Состав:</span>{' '}
+          {availableVariants.map((option) => (
             <Link
               key={option.id}
-              href={`${back}?auto=1${roll ? `&w=${roll.widthMm}&h=${roll.heightMm}` : ''}${option.id === variant ? '' : `&variant=${option.id}`}`}
+              href={`${back}?auto=1&w=${roll.widthMm}&h=${roll.heightMm}${option.id === variant ? '' : `&variant=${option.id}`}`}
               style={{ fontWeight: option.id === variant ? 700 : 400, marginRight: 8 }}
             >
               {option.label}
             </Link>
           ))}
         </span>
-        <span className="label-hint">Предпросмотр совпадает с печатью. Личные данные на наклейку не выводятся.</span>
       </div>
       <EquipmentLabel
         code={printedCode}
@@ -202,7 +208,7 @@ export default async function EquipmentLabelPage({ params, searchParams }: PageP
         qr={qr}
         qrValue={qrValue}
         variant={variant}
-        frame={roll ? 'roll' : undefined}
+        frame="roll"
       />
     </main>
   );

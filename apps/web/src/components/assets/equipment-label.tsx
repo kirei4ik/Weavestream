@@ -166,13 +166,9 @@ export const A4_SHEET: {
  * length by the sticker on the liner; a label is one printed page, so the
  * chosen W×H is what the browser must be told as the paper size.
  */
-export const ROLL_DEFAULT = { widthMm: 60, heightMm: 40 } as const;
+export const ROLL_DEFAULT = { widthMm: 57, heightMm: 39 } as const;
 export const ROLL_PRESETS: readonly { widthMm: number; heightMm: number; label: string }[] = [
-  { widthMm: 60, heightMm: 40, label: '60×40' },
-  { widthMm: 58, heightMm: 40, label: '58×40' },
   { widthMm: 57, heightMm: 39, label: '57×39' },
-  { widthMm: 50, heightMm: 30, label: '50×30' },
-  { widthMm: 40, heightMm: 30, label: '40×30' },
   { widthMm: 30, heightMm: 20, label: '30×20' },
 ];
 export const ROLL_LIMITS = { minMm: 10, maxWidthMm: 210, maxHeightMm: 300 } as const;
@@ -240,6 +236,27 @@ export function rollLabelMetrics(size: { widthMm: number; heightMm: number }): {
 }
 
 /**
+ * The full sticker needs enough room for code, kind, model and serial beside
+ * the QR. On the small 30×20 stock the text column is 11 mm wide, so only the
+ * short/code compositions stay available.
+ */
+export function rollLabelSupportsFull(size: { widthMm: number; heightMm: number }): boolean {
+  const { paddingMm, gapMm, qrMm } = rollLabelMetrics(size);
+  const textWidth = size.widthMm - 2 * paddingMm - gapMm - qrMm;
+  const innerHeight = size.heightMm - 2 * paddingMm;
+  return textWidth >= 20 && innerHeight >= 24;
+}
+
+/** Requested composition, downgraded to short when the sticker is too small. */
+export function effectiveLabelVariant(
+  size: { widthMm: number; heightMm: number },
+  requested: LabelVariant,
+): LabelVariant {
+  if (rollLabelSupportsFull(size)) return requested;
+  return requested === 'code' ? 'code' : 'short';
+}
+
+/**
  * Screen and print rules for a thermal roll. The QR box is always a square.
  * `@page` size is the sticker itself, with no extra margin the printer could
  * use to clip the code.
@@ -293,7 +310,7 @@ function parseMm(raw: unknown): number | null {
 
 /**
  * Effective roll size: explicit `?w=&h=` on the print page wins, then the
- * deployment's `LABEL_ROLL_WIDTH_MM` / `LABEL_ROLL_HEIGHT_MM`, then 60×40.
+ * deployment's `LABEL_ROLL_WIDTH_MM` / `LABEL_ROLL_HEIGHT_MM`, then 57×39.
  * Values outside the sane label range are ignored — a mistyped millimetre
  * must not produce a 2-metre "label".
  */

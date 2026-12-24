@@ -11,6 +11,7 @@ import {
   assertSheetFits,
   bulkLabelsQuery,
   cellOriginMm,
+  effectiveLabelVariant,
   equipmentKindLabel,
   equipmentReferenceText,
   equipmentSerial,
@@ -23,6 +24,7 @@ import {
   rollLabelCss,
   rollLabelMetrics,
   rollLabelPageCount,
+  rollLabelSupportsFull,
 } from './equipment-label';
 
 describe('label composition', () => {
@@ -130,10 +132,17 @@ describe('50×30 label profile', () => {
 });
 
 describe('available sticker stock sizes', () => {
-  it('offers 57×39 and 30×20 along with the existing presets', () => {
-    expect(ROLL_PRESETS.map((preset) => preset.label)).toEqual(
-      expect.arrayContaining(['57×39', '30×20', '50×30', '60×40']),
-    );
+  it('offers exactly the two stock sizes 57×39 and 30×20', () => {
+    expect(ROLL_PRESETS.map((preset) => preset.label)).toEqual(['57×39', '30×20']);
+  });
+
+  it('keeps the full card only where its text column fits', () => {
+    expect(rollLabelSupportsFull({ widthMm: 57, heightMm: 39 })).toBe(true);
+    expect(rollLabelSupportsFull({ widthMm: 30, heightMm: 20 })).toBe(false);
+    expect(effectiveLabelVariant({ widthMm: 57, heightMm: 39 }, 'full')).toBe('full');
+    expect(effectiveLabelVariant({ widthMm: 30, heightMm: 20 }, 'full')).toBe('short');
+    expect(effectiveLabelVariant({ widthMm: 30, heightMm: 20 }, 'short')).toBe('short');
+    expect(effectiveLabelVariant({ widthMm: 30, heightMm: 20 }, 'code')).toBe('code');
   });
 
   it('fits QR and text inside a 30×20 mm sticker', () => {
