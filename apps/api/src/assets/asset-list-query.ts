@@ -6,8 +6,10 @@ const MAX_COLUMN_SLUGS = 40;
 
 export interface AssetListQuery {
   fieldFilters: Record<string, string>;
-  /** `op.<slug>=empty|filled` — linked-asset fields only. */
+  /** `op.<slug>=empty|filled` — linked or text fields. */
   presenceFilters: Record<string, 'empty' | 'filled'>;
+  /** `op.<slug>=contains` plus `field.<slug>=text` — text-like fields. */
+  containsFilters: Record<string, string>;
   sort?: { field: string; direction: 'asc' | 'desc' };
   /** Extra tabular slugs to include in the list projection. */
   columnSlugs: string[];
@@ -38,15 +40,29 @@ export function readAssetListQuery(
     }),
   );
   const presenceFilters: Record<string, 'empty' | 'filled'> = {};
+  const containsFilters: Record<string, string> = {};
   for (const [key, value] of Object.entries(query)) {
     if (!key.startsWith('op.') || typeof value !== 'string') continue;
     const slug = key.slice('op.'.length);
     if (!fieldSlugSchema.safeParse(slug).success) continue;
+    if (value === 'contains') {
+      const text = fieldFilters[slug];
+      if (text === undefined || text.trim() === '') {
+        throw new BadRequestException({
+          error: 'InvalidFilterOperator',
+          slug,
+          message: `Operator "contains" for "${slug}" needs a value.`,
+        });
+      }
+      containsFilters[slug] = text;
+      delete fieldFilters[slug];
+      continue;
+    }
     if (value !== 'empty' && value !== 'filled') {
       throw new BadRequestException({
         error: 'InvalidFilterOperator',
         slug,
-        message: `Operator for "${slug}" must be empty or filled.`,
+        message: `Operator for "${slug}" must be contains, empty or filled.`,
       });
     }
     if (slug in fieldFilters) {
@@ -89,5 +105,5 @@ export function readAssetListQuery(
     }
   }
 
-  return { fieldFilters, presenceFilters, sort, columnSlugs };
+  return { fieldFilters, presenceFilters, containsFilters, sort, columnSlugs };
 }

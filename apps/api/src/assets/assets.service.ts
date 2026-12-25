@@ -26,7 +26,7 @@ import { foldMatchValue, lockableMatchValue, tryLockIdentityAsset, tryLockIdenti
 import { toCsv } from '../common/csv.js';
 import type { FieldType, IntegrationTargetProvenance } from '@weavestream/shared';
 import { readTargetProvenance } from '../integrations/reconstruction/integration-provenance.service.js';
-import { FILTERABLE_FIELD_TYPES, integrationSectionSchema } from '@weavestream/shared';
+import { CONTAINS_FILTER_FIELD_TYPES, FILTERABLE_FIELD_TYPES, integrationSectionSchema } from '@weavestream/shared';
 import type { AssetIntegrationSection } from '@weavestream/shared';
 import type { FileFieldEntry } from '@weavestream/shared';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -456,8 +456,10 @@ export interface AssetListOptions {
   includeArchived?: boolean;
   /** Raw `field.<slug>=<value>` filters, parsed from `req.query`. */
   fieldFilters?: Record<string, string>;
-  /** `op.<slug>=empty|filled` for linked-asset fields. */
+  /** `op.<slug>=empty|filled` for linked or text fields. */
   presenceFilters?: Record<string, 'empty' | 'filled'>;
+  /** `op.<slug>=contains` paired with the value. */
+  containsFilters?: Record<string, string>;
   /** One column. Absent keeps the default archived/name/id order. */
   sort?: { field: string; direction: 'asc' | 'desc' };
   /** Tabular slugs to load in addition to the table's default columns. */
@@ -572,6 +574,7 @@ export interface AssetExportOptions {
   columns: AssetExportColumns;
   fieldFilters?: Record<string, string>;
   presenceFilters?: Record<string, 'empty' | 'filled'>;
+  containsFilters?: Record<string, string>;
 }
 
 /**
@@ -983,7 +986,7 @@ export class AssetsService {
     companyId: string,
     options: Pick<
       AssetListOptions,
-      'layoutId' | 'q' | 'includeArchived' | 'fieldFilters' | 'presenceFilters'
+      'layoutId' | 'q' | 'includeArchived' | 'fieldFilters' | 'presenceFilters' | 'containsFilters'
     >,
   ): Promise<Prisma.AssetWhereInput> {
     const where: Prisma.AssetWhereInput = { companyId };
@@ -1021,6 +1024,7 @@ export class AssetsService {
         options.layoutId,
         options.fieldFilters ?? {},
         options.presenceFilters ?? {},
+        options.containsFilters ?? {},
         actor.role === 'CLIENT_USER',
         await actorCanReadMovements(this.prisma, actor, companyId),
       )),
@@ -1071,6 +1075,7 @@ export class AssetsService {
       includeArchived: options.includeArchived,
       fieldFilters: options.fieldFilters,
       presenceFilters: options.presenceFilters,
+      containsFilters: options.containsFilters,
     });
     const fieldIds = fieldColumns.map((f) => f.id);
     const rows: Array<Asset & { fieldValues: AssetFieldValue[] }> = [];
@@ -4281,10 +4286,15 @@ export class AssetsService {
     layoutId: string | undefined,
     fieldFilters: Record<string, string>,
     presenceFilters: Record<string, 'empty' | 'filled'>,
+    containsFilters: Record<string, string>,
     clientVisibleOnly: boolean,
     canReadMovements: boolean,
   ): Promise<Prisma.AssetWhereInput[]> {
-    const slugs = [...new Set([...Object.keys(fieldFilters), ...Object.keys(presenceFilters)])];
+    const slugs = [...new Set([
+      ...Object.keys(fieldFilters),
+      ...Object.keys(presenceFilters),
+      ...Object.keys(containsFilters),
+    ])];
     if (slugs.length === 0) return [];
 
     const fieldRows = await this.prisma.assetField.findMany({
@@ -4308,9 +4318,35 @@ export class AssetsService {
             : `No field "${slug}" exists on any layout.`,
         });
       }
+      const contains = containsFilters[slug];
+      if (contains !== undefined) {
+        const textFields = fields.filter((f) => CONTAINS_FILTER_FIELD_TYPES.has(f.fieldType));
+        if (textFields.length === 0) {
+          throw new BadRequestException({
+            error: 'UnfilterableField',
+            slug,
+            fieldType: fields[0]!.fieldType,
+            message: `Field "${slug}" does not support contains.`,
+          });
+        }
+        const conditions = textFields.map((field) => this.fieldContainsCondition(field, contains));
+        const rows = await this.prisma.$queryRaw<Array<{ asset_id: string }>>(Prisma.sql`
+          SELECT DISTINCT asset_id FROM asset_field_values
+          WHERE company_id = ${companyId}::uuid
+            AND (${Prisma.join(conditions, ' OR ')})
+        `);
+        clauses.push({ id: { in: rows.map((row) => row.asset_id) } });
+        continue;
+      }
       const presence = presenceFilters[slug];
       if (presence) {
-        if (!fields.every((f) => f.fieldType === 'ASSET_REFERENCE')) {
+        if (
+          !fields.every(
+            (f) =>
+              f.fieldType === 'ASSET_REFERENCE' ||
+              CONTAINS_FILTER_FIELD_TYPES.has(f.fieldType),
+          )
+        ) {
           throw new BadRequestException({
             error: 'UnfilterableField',
             slug,
@@ -4319,7 +4355,7 @@ export class AssetsService {
           });
         }
         clauses.push(
-          await this.referencePresenceClause(companyId, fields.map((f) => f.id), presence),
+          await this.fieldPresenceClause(companyId, fields.map((f) => f.id), presence),
         );
         continue;
       }
@@ -4418,8 +4454,8 @@ export class AssetsService {
     return { id: { in: rows.map((row) => row.asset_id) } };
   }
 
-  /** Assets whose linked field is non-empty, or everyone else when `empty`. */
-  private async referencePresenceClause(
+  /** Assets whose linked or text field is non-empty, or everyone else when `empty`. */
+  private async fieldPresenceClause(
     companyId: string,
     fieldIds: string[],
     presence: 'empty' | 'filled',
@@ -4456,6 +4492,20 @@ export class AssetsService {
     if (!slug) return false;
     if (slug === MOVEMENT_LAYOUT_SLUG && !canReadMovements) return false;
     return true;
+  }
+
+  /** Case-insensitive substring match for one text-like field. */
+  private fieldContainsCondition(field: AssetField, raw: string): Prisma.Sql {
+    const value = raw.trim();
+    if (value === '') {
+      throw new BadRequestException({
+        error: 'InvalidFilterValue',
+        message: 'A contains filter needs a non-empty value.',
+      });
+    }
+    return Prisma.sql`(asset_field_id = ${field.id}::uuid
+      AND jsonb_typeof(value) = 'string'
+      AND strpos(lower(value #>> '{}'), lower(${value})) > 0)`;
   }
 
   /** SQL predicate on `asset_field_values` for one field and one filter value. */

@@ -136,6 +136,7 @@ export class AssetsController {
       includeArchived: single('includeArchived') === 'true',
       fieldFilters: parsed.fieldFilters,
       presenceFilters: parsed.presenceFilters,
+      containsFilters: parsed.containsFilters,
       sort: parsed.sort,
       columnSlugs: parsed.columnSlugs,
       limit: limit ? parseInt(limit, 10) : undefined,
@@ -283,6 +284,7 @@ export class AssetsController {
         columns: columns.data,
         fieldFilters: parsed.fieldFilters,
         presenceFilters: parsed.presenceFilters,
+        containsFilters: parsed.containsFilters,
       },
       meta(req),
     );

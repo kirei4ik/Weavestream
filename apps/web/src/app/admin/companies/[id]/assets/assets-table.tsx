@@ -48,6 +48,7 @@ import { columnFilterAside } from '../../../../../components/assets/asset-column
 import {
   AssetColumnsButton,
   AssetFiltersButton,
+  containsFilterChipLabel,
   fieldFilterChange,
   fieldFilterChipLabel,
   fieldFilterClear,
@@ -71,6 +72,7 @@ export function AssetsTable({
   layoutId,
   includeArchived,
   fieldFilters,
+  containsFilters = {},
   canManage,
   viewerId,
   presenceFilters,
@@ -86,6 +88,7 @@ export function AssetsTable({
   layoutId: string;
   includeArchived: boolean;
   fieldFilters: Record<string, string>;
+  containsFilters?: Record<string, string>;
   canManage: boolean;
   viewerId: string;
   presenceFilters: Record<string, 'empty' | 'filled'>;
@@ -281,6 +284,10 @@ export function AssetsTable({
     if (layoutId) params.set('layout', layoutId);
     if (includeArchived) params.set('archived', '1');
     for (const [k, v] of Object.entries(fieldFilters)) params.set(`field.${k}`, v);
+    for (const [k, v] of Object.entries(containsFilters)) {
+      params.set(`field.${k}`, v);
+      params.set(`op.${k}`, 'contains');
+    }
     for (const [k, v] of Object.entries(presenceFilters)) params.set(`op.${k}`, v);
     if (sort) {
       params.set('sort', sort.field);
@@ -308,6 +315,11 @@ export function AssetsTable({
     for (const [k, v] of Object.entries(fieldFilters)) {
       if (k === slug) continue;
       params.set(`field.${k}`, v);
+    }
+    for (const [k, v] of Object.entries(containsFilters)) {
+      if (k === slug) continue;
+      params.set(`field.${k}`, v);
+      params.set(`op.${k}`, 'contains');
     }
     for (const [k, v] of Object.entries(presenceFilters)) {
       if (k === slug) continue;
@@ -389,6 +401,11 @@ export function AssetsTable({
     ...Object.entries(fieldFilters).map(([k, v]) => ({
       key: `field:${k}`,
       label: fieldFilterChipLabel(k, v, filterFields, referenceNames.get(v)),
+      onRemove: () => removeFieldFilter(k),
+    })),
+    ...Object.entries(containsFilters).map(([k, v]) => ({
+      key: `contains:${k}`,
+      label: containsFilterChipLabel(k, v, filterFields),
       onRemove: () => removeFieldFilter(k),
     })),
     ...Object.entries(presenceFilters).map(([k, op]) => ({
@@ -671,12 +688,16 @@ export function AssetsTable({
         <AssetFiltersButton
           companyId={companyId}
           fields={filterFields.filter((field) => isServerFilterableField(field))}
-          active={Object.keys(fieldFilters).length + Object.keys(presenceFilters).length > 0}
-          activeCount={Object.keys(fieldFilters).length + Object.keys(presenceFilters).length}
+          active={Object.keys(fieldFilters).length + Object.keys(containsFilters).length + Object.keys(presenceFilters).length > 0}
+          activeCount={Object.keys(fieldFilters).length + Object.keys(containsFilters).length + Object.keys(presenceFilters).length}
           onApply={(draft) => pushParams(fieldFilterChange(draft))}
           onClear={() => {
             const next: Record<string, string | null> = { cursor: null };
             for (const slug of Object.keys(fieldFilters)) next[`field.${slug}`] = null;
+            for (const slug of Object.keys(containsFilters)) {
+              next[`field.${slug}`] = null;
+              next[`op.${slug}`] = null;
+            }
             for (const slug of Object.keys(presenceFilters)) next[`op.${slug}`] = null;
             pushParams(next);
           }}
@@ -807,6 +828,7 @@ export function AssetsTable({
               widths: columnPrefs.widths,
               fieldFilters,
               presenceFilters,
+              containsFilters,
               onApplyFilter: (draft) => pushParams(fieldFilterChange(draft)),
               onClearFilter: (slug) => pushParams(fieldFilterClear(slug)),
             })}
@@ -1224,6 +1246,7 @@ function assetColumns({
   widths,
   fieldFilters,
   presenceFilters,
+  containsFilters,
   onApplyFilter,
   onClearFilter,
 }: {
@@ -1239,7 +1262,8 @@ function assetColumns({
   widths: Record<string, number>;
   fieldFilters: Record<string, string>;
   presenceFilters: Record<string, 'empty' | 'filled'>;
-  onApplyFilter: (draft: { slug: string; op: 'eq' | 'empty' | 'filled'; value: string }) => void;
+  containsFilters: Record<string, string>;
+  onApplyFilter: (draft: { slug: string; op: 'eq' | 'contains' | 'empty' | 'filled'; value: string }) => void;
   onClearFilter: (slug: string) => void;
 }): DataColumn<AssetSummary>[] {
   const selectColumn: DataColumn<AssetSummary> | null = selectionMode
@@ -1401,6 +1425,7 @@ function assetColumns({
       field,
       fieldFilters,
       presenceFilters,
+      containsFilters,
       onApply: onApplyFilter,
       onClear: onClearFilter,
     }),

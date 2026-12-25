@@ -21,6 +21,7 @@ export function columnFilterAside({
   field,
   fieldFilters,
   presenceFilters,
+  containsFilters = {},
   onApply,
   onClear,
 }: {
@@ -28,6 +29,7 @@ export function columnFilterAside({
   field: LayoutFieldSummary;
   fieldFilters: Record<string, string>;
   presenceFilters: Record<string, 'empty' | 'filled'>;
+  containsFilters?: Record<string, string>;
   onApply: (draft: FilterDraft) => void;
   onClear: (slug: string) => void;
 }): ReactNode {
@@ -36,7 +38,7 @@ export function columnFilterAside({
     <AssetColumnFilterButton
       companyId={companyId}
       field={field}
-      active={activeFieldFilter(field.slug, fieldFilters, presenceFilters)}
+      active={activeFieldFilter(field.slug, fieldFilters, presenceFilters, containsFilters)}
       onApply={onApply}
       onClear={() => onClear(field.slug)}
     />
@@ -67,9 +69,9 @@ function AssetColumnFilterButton({
   const updatePosition = useCallback(() => {
     const rect = buttonRef.current?.getBoundingClientRect();
     if (!rect || typeof window === 'undefined') return;
-    const width = Math.min(300, window.innerWidth - 24);
+    const width = Math.min(380, window.innerWidth - 24);
     const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
-    const estimated = 240;
+    const estimated = 380;
     let top = rect.bottom + 4;
     if (top + estimated > window.innerHeight - 12 && rect.top > estimated) {
       top = Math.max(12, rect.top - estimated - 4);
@@ -192,7 +194,7 @@ function AssetColumnFilterButton({
                   type="button"
                   kind="primary"
                   size="sm"
-                  disabled={draft.op === 'eq' && draft.value.trim() === ''}
+                  disabled={(draft.op === 'eq' || draft.op === 'contains') && draft.value.trim() === ''}
                   onClick={() => {
                     onApply(draft);
                     close(true);

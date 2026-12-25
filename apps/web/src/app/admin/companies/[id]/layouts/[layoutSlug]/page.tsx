@@ -85,11 +85,20 @@ export default async function LayoutAssetsPage({
   const includeArchived = sp.archived === '1';
   const fieldFilters: Record<string, string> = {};
   const presenceFilters: Record<string, 'empty' | 'filled'> = {};
+  const containsFilters: Record<string, string> = {};
   for (const [key, value] of Object.entries(sp)) {
     if (typeof value !== 'string') continue;
     if (key.startsWith('field.')) fieldFilters[key.slice('field.'.length)] = value;
     if (key.startsWith('op.') && (value === 'empty' || value === 'filled')) {
       presenceFilters[key.slice('op.'.length)] = value;
+    }
+  }
+  for (const [key, value] of Object.entries(sp)) {
+    if (typeof value !== 'string' || !key.startsWith('op.') || value !== 'contains') continue;
+    const slug = key.slice('op.'.length);
+    if (fieldFilters[slug] !== undefined) {
+      containsFilters[slug] = fieldFilters[slug]!;
+      delete fieldFilters[slug];
     }
   }
   const sort =
@@ -107,6 +116,7 @@ export default async function LayoutAssetsPage({
     includeArchived,
     fieldFilters,
     presenceFilters,
+    containsFilters,
     sort: sort ?? undefined,
     columnSlugs,
   });
@@ -173,6 +183,7 @@ export default async function LayoutAssetsPage({
               companyId,
               fieldFilters,
               presenceFilters,
+              containsFilters,
               sort,
               columnSlugs,
             }}

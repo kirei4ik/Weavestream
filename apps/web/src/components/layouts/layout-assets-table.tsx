@@ -23,6 +23,7 @@ import { columnFilterAside } from '../assets/asset-column-filter';
 import {
   AssetColumnsButton,
   AssetFiltersButton,
+  containsFilterChipLabel,
   fieldFilterChange,
   fieldFilterChipLabel,
   fieldFilterClear,
@@ -114,6 +115,7 @@ export function LayoutAssetsTable({
     companyId: string;
     fieldFilters: Record<string, string>;
     presenceFilters: Record<string, 'empty' | 'filled'>;
+    containsFilters?: Record<string, string>;
     sort: { field: string; direction: 'asc' | 'desc' } | null;
     columnSlugs: string[];
   };
@@ -272,6 +274,7 @@ export function LayoutAssetsTable({
     tagId: tagFilter,
     fieldFilters: serverList?.fieldFilters ?? {},
     presenceFilters: serverList?.presenceFilters ?? {},
+    containsFilters: serverList?.containsFilters ?? {},
   });
   const filterKeyRef = useRef(filterKey);
   useEffect(() => {
@@ -323,6 +326,10 @@ export function LayoutAssetsTable({
     if (includeArchived) params.set('archived', '1');
     if (serverList) {
       for (const [key, value] of Object.entries(serverList.fieldFilters)) params.set(`field.${key}`, value);
+      for (const [key, value] of Object.entries(serverList.containsFilters ?? {})) {
+        params.set(`field.${key}`, value);
+        params.set(`op.${key}`, 'contains');
+      }
       for (const [key, value] of Object.entries(serverList.presenceFilters)) params.set(`op.${key}`, value);
       if (serverList.sort) {
         params.set('sort', serverList.sort.field);
@@ -375,7 +382,6 @@ export function LayoutAssetsTable({
     setDraft('');
     setTagFilter(null);
     rememberTerms([]);
-    if (terms.length === 0 && !includeArchived) return;
     startTransition(() => {
       router.push(`${basePath}/layouts/${layout.slug}`);
     });
@@ -408,6 +414,11 @@ export function LayoutAssetsTable({
       label: fieldFilterChipLabel(slug, value, layoutFields, referenceNames.get(value)),
       onRemove: () => pushParams({ [`field.${slug}`]: null }),
     })),
+    ...Object.entries(serverList?.containsFilters ?? {}).map(([slug, value]) => ({
+      key: `contains:${slug}`,
+      label: containsFilterChipLabel(slug, value, layoutFields),
+      onRemove: () => pushParams({ [`field.${slug}`]: null, [`op.${slug}`]: null }),
+    })),
     ...Object.entries(serverList?.presenceFilters ?? {}).map(([slug, op]) => ({
       key: `op:${slug}`,
       label: presenceFilterChipLabel(slug, op, layoutFields),
@@ -418,6 +429,7 @@ export function LayoutAssetsTable({
   const serverFiltered =
     !!serverList &&
     (Object.keys(serverList.fieldFilters).length > 0 ||
+      Object.keys(serverList.containsFilters ?? {}).length > 0 ||
       Object.keys(serverList.presenceFilters).length > 0);
 
   if (rows.length === 0 && terms.length === 0 && !includeArchived && !serverFiltered) {
@@ -579,12 +591,17 @@ export function LayoutAssetsTable({
               active={serverFiltered}
               activeCount={
                 Object.keys(serverList.fieldFilters).length +
+                Object.keys(serverList.containsFilters ?? {}).length +
                 Object.keys(serverList.presenceFilters).length
               }
               onApply={(draft) => pushParams(fieldFilterChange(draft))}
               onClear={() => {
                 const next: Record<string, string | null> = { cursor: null };
                 for (const slug of Object.keys(serverList.fieldFilters)) next[`field.${slug}`] = null;
+                for (const slug of Object.keys(serverList.containsFilters ?? {})) {
+                  next[`field.${slug}`] = null;
+                  next[`op.${slug}`] = null;
+                }
                 for (const slug of Object.keys(serverList.presenceFilters)) next[`op.${slug}`] = null;
                 pushParams(next);
               }}
@@ -600,6 +617,7 @@ export function LayoutAssetsTable({
             includeArchived={includeArchived}
             tagFilter={tagFilter}
             fieldFilters={serverList?.fieldFilters}
+            containsFilters={serverList?.containsFilters}
             presenceFilters={serverList?.presenceFilters}
             disabled={visibleRows.length === 0}
           />
@@ -698,6 +716,7 @@ export function LayoutAssetsTable({
                         field,
                         fieldFilters: serverList.fieldFilters,
                         presenceFilters: serverList.presenceFilters,
+                        containsFilters: serverList.containsFilters ?? {},
                         onApply: (draft) => pushParams(fieldFilterChange(draft)),
                         onClear: (slug) => pushParams(fieldFilterClear(slug)),
                       })
@@ -767,6 +786,7 @@ function LayoutExportMenu({
   includeArchived,
   tagFilter,
   fieldFilters,
+  containsFilters,
   presenceFilters,
   disabled,
 }: {
@@ -776,6 +796,7 @@ function LayoutExportMenu({
   includeArchived: boolean;
   tagFilter: string | null;
   fieldFilters?: Record<string, string>;
+  containsFilters?: Record<string, string>;
   presenceFilters?: Record<string, 'empty' | 'filled'>;
   disabled: boolean;
 }) {
@@ -788,6 +809,10 @@ function LayoutExportMenu({
     if (includeArchived) params.set('includeArchived', 'true');
     if (tagFilter) params.set('tag', tagFilter);
     for (const [slug, value] of Object.entries(fieldFilters ?? {})) params.set(`field.${slug}`, value);
+    for (const [slug, value] of Object.entries(containsFilters ?? {})) {
+      params.set(`field.${slug}`, value);
+      params.set(`op.${slug}`, 'contains');
+    }
     for (const [slug, op] of Object.entries(presenceFilters ?? {})) params.set(`op.${slug}`, op);
     setExporting(true);
     try {

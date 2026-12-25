@@ -12,6 +12,7 @@ export function layoutFilterKey(input: {
   tagId: string | null;
   fieldFilters: Readonly<Record<string, string>>;
   presenceFilters: Readonly<Record<string, string>>;
+  containsFilters?: Readonly<Record<string, string>>;
 }): string {
   const entries = (record: Readonly<Record<string, string>>) =>
     Object.entries(record).sort(([left], [right]) => left.localeCompare(right));
@@ -22,6 +23,7 @@ export function layoutFilterKey(input: {
     tagId: input.tagId,
     fieldFilters: entries(input.fieldFilters),
     presenceFilters: entries(input.presenceFilters),
+    containsFilters: entries(input.containsFilters ?? {}),
   });
 }
 

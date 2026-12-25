@@ -52,12 +52,13 @@ describe('column filter menu', () => {
     fireEvent.keyDown(trigger, { key: 'ArrowDown' });
     const dialog = screen.getByRole('dialog', { name: 'Фильтр столбца Серийный номер' });
     expect(dialog).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Условие' })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: 'равно' })).toBeChecked();
+    fireEvent.click(screen.getByRole('radio', { name: 'содержит' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Значение' }), {
       target: { value: 'SN-9' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Применить' }));
-    expect(onApply).toHaveBeenCalledWith({ slug: 'serial', op: 'eq', value: 'SN-9' });
+    expect(onApply).toHaveBeenCalledWith({ slug: 'serial', op: 'contains', value: 'SN-9' });
     expect(onClear).not.toHaveBeenCalled();
 
     fireEvent.keyDown(screen.getByRole('button', { name: 'Фильтр столбца Серийный номер, задан' }), {

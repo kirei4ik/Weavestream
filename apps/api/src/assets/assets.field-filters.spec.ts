@@ -190,6 +190,33 @@ describe('AssetsService.list field filters', () => {
     expect(prisma.$queryRaw).not.toHaveBeenCalled();
   });
 
+  it('uses contains for text fields and ignores non-text definitions of the same slug', async () => {
+    const { service, prisma } = makeService([
+      field('f-model-text', 'model', 'TEXT'),
+      field('f-model-number', 'model', 'NUMBER'),
+    ]);
+    await service.list(OPERATOR, COMPANY, { containsFilters: { model: 'MateBook' } });
+    const sql = sqlOf(prisma);
+    expect(sql.text).toContain('strpos');
+    expect(sql.values).toEqual(expect.arrayContaining(['f-model-text', 'MateBook']));
+    expect(sql.values).not.toContain('f-model-number');
+
+    const bad = makeService([field('f-ram', 'ram', 'NUMBER')]);
+    expect(
+      await badRequestBody(bad.service.list(OPERATOR, COMPANY, { containsFilters: { ram: '16' } })),
+    ).toMatchObject({ error: 'UnfilterableField', fieldType: 'NUMBER' });
+  });
+
+  it('accepts empty and filled for text fields', async () => {
+    const { service, prisma } = makeService([field('f-model', 'model', 'TEXT')], ['a-1']);
+    await service.list(OPERATOR, COMPANY, { presenceFilters: { model: 'filled' } });
+    expect(sqlOf(prisma).text).toContain('jsonb_typeof(value) = \'string\'');
+    const bad = makeService([field('f-ram', 'ram', 'NUMBER')]);
+    expect(
+      await badRequestBody(bad.service.list(OPERATOR, COMPANY, { presenceFilters: { ram: 'empty' } })),
+    ).toMatchObject({ error: 'UnfilterableField' });
+  });
+
   it('rejects a value that no field with the slug can take', async () => {
     const { service } = makeService([field('f-ram', 'ram', 'NUMBER')]);
     for (const raw of ['abc', '', 'Infinity']) {

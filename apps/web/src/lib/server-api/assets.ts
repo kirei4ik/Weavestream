@@ -43,6 +43,7 @@ export async function listAssets(
     includeArchived?: boolean;
     fieldFilters?: Record<string, string>;
     presenceFilters?: Record<string, 'empty' | 'filled'>;
+    containsFilters?: Record<string, string>;
     sort?: { field: string; direction: 'asc' | 'desc' };
     columnSlugs?: string[];
     limit?: number;
@@ -66,6 +67,10 @@ export async function listAssets(
   }
   for (const [k, v] of Object.entries(params.fieldFilters ?? {})) {
     q.set(`field.${k}`, v);
+  }
+  for (const [k, v] of Object.entries(params.containsFilters ?? {})) {
+    q.set(`field.${k}`, v);
+    q.set(`op.${k}`, 'contains');
   }
   for (const [k, v] of Object.entries(params.presenceFilters ?? {})) {
     q.set(`op.${k}`, v);
@@ -109,6 +114,7 @@ export async function listAllAssets(
     includeArchived?: boolean;
     fieldFilters?: Record<string, string>;
     presenceFilters?: Record<string, 'empty' | 'filled'>;
+    containsFilters?: Record<string, string>;
     sort?: { field: string; direction: 'asc' | 'desc' };
     columnSlugs?: string[];
   } = {},

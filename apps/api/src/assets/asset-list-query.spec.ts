@@ -14,6 +14,7 @@ describe('readAssetListQuery', () => {
     ).toEqual({
       fieldFilters: { serial: 'SN-1' },
       presenceFilters: { owner: 'empty' },
+      containsFilters: {},
       sort: { field: 'ram', direction: 'desc' },
       columnSlugs: ['owner', 'serial'],
     });
@@ -23,9 +24,30 @@ describe('readAssetListQuery', () => {
     expect(readAssetListQuery({ columns: 'table' })).toEqual({
       fieldFilters: {},
       presenceFilters: {},
+      containsFilters: {},
       sort: undefined,
       columnSlugs: ['table'],
     });
+  });
+
+  it('reads a contains operator with its value and removes it from equality', () => {
+    expect(
+      readAssetListQuery({
+        'field.model': 'MateBook',
+        'op.model': 'contains',
+        'field.serial': 'SN-1',
+      }),
+    ).toEqual({
+      fieldFilters: { serial: 'SN-1' },
+      presenceFilters: {},
+      containsFilters: { model: 'MateBook' },
+      sort: undefined,
+      columnSlugs: [],
+    });
+    expect(() => readAssetListQuery({ 'op.model': 'contains' })).toThrow(BadRequestException);
+    expect(() => readAssetListQuery({ 'field.model': '  ', 'op.model': 'contains' })).toThrow(
+      BadRequestException,
+    );
   });
 
   it('rejects a presence operator combined with equality', () => {

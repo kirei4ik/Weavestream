@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useState, type CSSProperties, type ReactNode } from 'react';
-import { FILTERABLE_FIELD_TYPES, type LayoutFieldSummary } from '@weavestream/shared';
+import { CONTAINS_FILTER_FIELD_TYPES, FILTERABLE_FIELD_TYPES, type LayoutFieldSummary } from '@weavestream/shared';
 import { apiFetch } from '../../lib/api';
 import type { AssetColumnPrefs } from '../../lib/asset-column-prefs';
 import { Btn, Icon, RadioOption } from '../ui';
@@ -138,7 +138,7 @@ function move(order: string[], index: number, delta: number): string[] {
 
 export type FilterDraft = {
   slug: string;
-  op: 'eq' | 'empty' | 'filled';
+  op: 'eq' | 'contains' | 'empty' | 'filled';
   value: string;
 };
 
@@ -153,6 +153,13 @@ export function fieldFilterChange(draft: FilterDraft): Record<string, string | n
     return {
       [`field.${draft.slug}`]: draft.value.trim(),
       [`op.${draft.slug}`]: null,
+      cursor: null,
+    };
+  }
+  if (draft.op === 'contains') {
+    return {
+      [`op.${draft.slug}`]: 'contains',
+      [`field.${draft.slug}`]: draft.value.trim(),
       cursor: null,
     };
   }
@@ -176,7 +183,10 @@ export function activeFieldFilter(
   slug: string,
   fieldFilters: Record<string, string>,
   presenceFilters: Record<string, 'empty' | 'filled'>,
+  containsFilters: Record<string, string> = {},
 ): FilterDraft | null {
+  const contains = containsFilters[slug];
+  if (contains) return { slug, op: 'contains', value: contains };
   const presence = presenceFilters[slug];
   if (presence) return { slug, op: presence, value: '' };
   const value = fieldFilters[slug];
@@ -199,6 +209,7 @@ export type FilterCopy = {
   searching: string;
   searchFailed: string;
   retry: string;
+  contains: string;
 };
 
 export const columnFilterCopy: FilterCopy = {
@@ -216,6 +227,7 @@ export const columnFilterCopy: FilterCopy = {
   searching: 'Ищем…',
   searchFailed: 'Не удалось загрузить связанные карточки.',
   retry: 'Повторить',
+  contains: 'содержит',
 };
 
 /** Human label for one applied field filter chip, resolving dropdown and reference values. */
@@ -236,6 +248,16 @@ export function fieldFilterChipLabel(
     shown = referenceName;
   }
   return `${field?.name ?? slug}: ${shown}`;
+}
+
+/** Human label for a contains chip. */
+export function containsFilterChipLabel(
+  slug: string,
+  value: string,
+  fields: readonly LayoutFieldSummary[],
+): string {
+  const field = fields.find((item) => item.slug === slug);
+  return `${field?.name ?? slug} ${columnFilterCopy.contains}: ${value}`;
 }
 
 /** Human label for an is-empty / is-filled chip. */
@@ -263,7 +285,10 @@ export function AssetFilterEditor({
 }) {
   const radioName = useId();
   const reference = field?.fieldType === 'ASSET_REFERENCE';
+  const textLike = field != null && CONTAINS_FILTER_FIELD_TYPES.has(field.fieldType);
   const choices = ((field?.options as { choices?: Array<{ slug: string; label: string }> } | null)?.choices) ?? [];
+  const changeOperator = (op: FilterDraft['op']) =>
+    onChange({ ...draft, op, value: op === 'empty' || op === 'filled' ? '' : draft.value });
   return (
     <>
       {reference && (
@@ -274,33 +299,60 @@ export function AssetFilterEditor({
               name={`${radioName}-op`}
               dense
               checked={draft.op === 'eq'}
-              onChange={() => onChange({ ...draft, op: 'eq', value: '' })}
+              onChange={() => changeOperator('eq')}
               label={copy.equals}
             />
             <RadioOption
               name={`${radioName}-op`}
               dense
               checked={draft.op === 'empty'}
-              onChange={() => onChange({ ...draft, op: 'empty', value: '' })}
+              onChange={() => changeOperator('empty')}
               label={copy.empty}
             />
             <RadioOption
               name={`${radioName}-op`}
               dense
               checked={draft.op === 'filled'}
-              onChange={() => onChange({ ...draft, op: 'filled', value: '' })}
+              onChange={() => changeOperator('filled')}
               label={copy.filled}
             />
           </div>
         </fieldset>
       )}
-      {!reference && (
-        <label style={{ display: 'block', fontSize: 12, marginBottom: 6 }}>
-          {copy.operator}
-          <select aria-label={copy.operatorLabel} value="eq" disabled style={{ display: 'block', width: '100%', marginTop: 4 }}>
-            <option value="eq">{copy.equals}</option>
-          </select>
-        </label>
+      {textLike && (
+        <fieldset style={{ border: 0, padding: 0, margin: '0 0 8px' }}>
+          <legend style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 4 }}>{copy.operator}</legend>
+          <div style={{ display: 'grid', gap: 4 }}>
+            <RadioOption
+              name={`${radioName}-op`}
+              dense
+              checked={draft.op === 'eq'}
+              onChange={() => changeOperator('eq')}
+              label={copy.equals}
+            />
+            <RadioOption
+              name={`${radioName}-op`}
+              dense
+              checked={draft.op === 'contains'}
+              onChange={() => changeOperator('contains')}
+              label={copy.contains}
+            />
+            <RadioOption
+              name={`${radioName}-op`}
+              dense
+              checked={draft.op === 'empty'}
+              onChange={() => changeOperator('empty')}
+              label={copy.empty}
+            />
+            <RadioOption
+              name={`${radioName}-op`}
+              dense
+              checked={draft.op === 'filled'}
+              onChange={() => changeOperator('filled')}
+              label={copy.filled}
+            />
+          </div>
+        </fieldset>
       )}
       {draft.op === 'eq' && field?.fieldType === 'DROPDOWN' && (
         <fieldset style={{ border: 0, padding: 0, margin: '0 0 8px' }}>
@@ -353,13 +405,16 @@ export function AssetFilterEditor({
           onPick={(id) => onChange({ ...draft, value: id })}
         />
       )}
-      {draft.op === 'eq' && field && field.fieldType !== 'DROPDOWN' && field.fieldType !== 'BOOLEAN' && !reference && (
-        <input
-          aria-label={copy.valueLabel}
-          value={draft.value}
-          onChange={(event) => onChange({ ...draft, value: event.target.value })}
-          style={{ display: 'block', width: '100%', marginBottom: 6 }}
-        />
+      {(draft.op === 'eq' || draft.op === 'contains') && field && field.fieldType !== 'DROPDOWN' && field.fieldType !== 'BOOLEAN' && !reference && (
+        <label style={{ display: 'block', fontSize: 12, marginBottom: 6 }}>
+          {copy.valueLabel}
+          <input
+            aria-label={copy.valueLabel}
+            value={draft.value}
+            onChange={(event) => onChange({ ...draft, value: event.target.value })}
+            style={{ display: 'block', width: '100%', marginTop: 4, marginBottom: 6 }}
+          />
+        </label>
       )}
     </>
   );
@@ -425,7 +480,7 @@ export function AssetFiltersButton({
             <>
               <fieldset style={{ border: 0, padding: 0, margin: '0 0 10px' }}>
                 <legend style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 4 }}>Поле</legend>
-                <div style={{ display: 'grid', gap: 4, maxHeight: 190, overflow: 'auto' }}>
+                <div style={{ display: 'grid', gap: 4, maxHeight: 240, overflow: 'auto' }}>
                   {fields.map((item) => (
                     <RadioOption
                       key={item.id}
@@ -449,7 +504,7 @@ export function AssetFiltersButton({
                   type="button"
                   kind="primary"
                   size="sm"
-                  disabled={draft.op === 'eq' && draft.value.trim() === ''}
+                  disabled={(draft.op === 'eq' || draft.op === 'contains') && draft.value.trim() === ''}
                   onClick={() => {
                     onApply(draft);
                     setOpen(false);
@@ -514,7 +569,7 @@ function ReferenceValue({
     const controller = new AbortController();
     setPhase('loading');
     const timer = setTimeout(() => {
-      const params = new URLSearchParams({ layout: targetLayoutId, limit: '20' });
+      const params = new URLSearchParams({ layout: targetLayoutId, limit: '50' });
       if (query.trim()) params.set('q', query.trim());
       apiFetch<{ items: Array<{ id: string; name: string }> }>(
         `/companies/${companyId}/assets?${params.toString()}`,
@@ -548,12 +603,20 @@ function ReferenceValue({
   }, [companyId, targetLayoutId, query, attempt]);
   return (
     <div style={{ marginBottom: 6 }}>
+      <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 4 }}>{label}</div>
       <input
         aria-label={label}
         value={query}
         placeholder={placeholder}
         onChange={(event) => setQuery(event.target.value)}
-        style={{ display: 'block', width: '100%', marginBottom: 4 }}
+        style={{
+          display: 'block',
+          width: '100%',
+          marginBottom: 6,
+          padding: '7px 9px',
+          fontSize: 13,
+          boxSizing: 'border-box',
+        }}
       />
       {phase === 'loading' ? (
         <p style={{ margin: '0 0 4px', fontSize: 12, color: 'var(--muted)' }}>{searching}</p>
@@ -567,7 +630,7 @@ function ReferenceValue({
         </p>
       ) : null}
       {phase === 'ready' ? (
-        <ul style={{ listStyle: 'none', margin: 0, padding: 0, maxHeight: 150, overflow: 'auto', display: 'grid', gap: 4 }}>
+        <ul style={{ listStyle: 'none', margin: 0, padding: 0, maxHeight: 320, overflow: 'auto', display: 'grid', gap: 4 }}>
           {items.map((item) => (
             <li key={item.id}>
               <RadioOption

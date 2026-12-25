@@ -7,7 +7,9 @@ import {
   AssetColumnsButton,
   AssetFilterEditor,
   AssetFiltersButton,
+  activeFieldFilter,
   columnFilterCopy,
+  containsFilterChipLabel,
   fieldFilterChange,
   fieldFilterChipLabel,
   fieldFilterClear,
@@ -125,6 +127,39 @@ describe('asset list controls', () => {
     expect(screen.getByRole('radio', { name: 'На складе' })).not.toBeChecked();
     fireEvent.click(screen.getByRole('radio', { name: 'На складе' }));
     expect(screen.getByRole('radio', { name: 'На складе' })).toBeChecked();
+  });
+
+  it('applies a contains condition for a text field', () => {
+    const onApply = jest.fn();
+    render(
+      <AssetFiltersButton
+        companyId="c-1"
+        fields={[serial]}
+        active={false}
+        onApply={onApply}
+        onClear={jest.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+    expect(screen.getByRole('radio', { name: 'равно' })).toBeChecked();
+    fireEvent.click(screen.getByRole('radio', { name: 'содержит' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Значение' }), {
+      target: { value: 'SN-9' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Применить' }));
+    expect(onApply).toHaveBeenCalledWith({ slug: 'serial', op: 'contains', value: 'SN-9' });
+  });
+
+  it('handles contains in URL patches, active drafts and chip labels', () => {
+    expect(fieldFilterChange({ slug: 'serial', op: 'contains', value: ' SN-9 ' })).toEqual({
+      'op.serial': 'contains',
+      'field.serial': 'SN-9',
+      cursor: null,
+    });
+    expect(
+      activeFieldFilter('serial', {}, {}, { serial: 'SN-9' }),
+    ).toEqual({ slug: 'serial', op: 'contains', value: 'SN-9' });
+    expect(containsFilterChipLabel('serial', 'SN-9', [serial])).toBe('Serial содержит: SN-9');
   });
 
   it('builds human chip labels for dropdowns, references and presence', () => {

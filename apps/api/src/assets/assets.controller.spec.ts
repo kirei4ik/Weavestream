@@ -94,7 +94,7 @@ describe('AssetsController CSV export', () => {
       COMPANY,
       {
         layoutId: LAYOUT, q: ['a', 'b'], includeArchived: true, tagId: TAG, columns: 'all',
-        fieldFilters: {}, presenceFilters: {},
+        fieldFilters: {}, presenceFilters: {}, containsFilters: {},
       },
       expect.anything(),
     );

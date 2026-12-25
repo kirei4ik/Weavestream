@@ -44,11 +44,20 @@ export default async function CompanyAssetsPage({
   const includeArchived = sp.archived === '1';
   const fieldFilters: Record<string, string> = {};
   const presenceFilters: Record<string, 'empty' | 'filled'> = {};
+  const containsFilters: Record<string, string> = {};
   for (const [k, v] of Object.entries(sp)) {
     if (typeof v !== 'string') continue;
     if (k.startsWith('field.')) fieldFilters[k.slice('field.'.length)] = v;
     if (k.startsWith('op.') && (v === 'empty' || v === 'filled')) {
       presenceFilters[k.slice('op.'.length)] = v;
+    }
+  }
+  for (const [k, v] of Object.entries(sp)) {
+    if (typeof v !== 'string' || !k.startsWith('op.') || v !== 'contains') continue;
+    const slug = k.slice('op.'.length);
+    if (fieldFilters[slug] !== undefined) {
+      containsFilters[slug] = fieldFilters[slug]!;
+      delete fieldFilters[slug];
     }
   }
   const sort =
@@ -69,6 +78,7 @@ export default async function CompanyAssetsPage({
       includeArchived,
       fieldFilters,
       presenceFilters,
+      containsFilters,
       sort: sort ?? undefined,
       columnSlugs,
     }),
@@ -143,6 +153,7 @@ export default async function CompanyAssetsPage({
             layoutId={layoutId ?? ''}
             includeArchived={includeArchived}
             fieldFilters={fieldFilters}
+            containsFilters={containsFilters}
             canManage={manage}
             viewerId={me.id}
             presenceFilters={presenceFilters}

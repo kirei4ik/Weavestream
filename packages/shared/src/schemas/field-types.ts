@@ -285,6 +285,16 @@ export const FILTERABLE_FIELD_TYPES: ReadonlySet<FieldType> = new Set(
   FIELD_TYPE_CATALOG.filter((m) => m.filterable).map((m) => m.kind),
 );
 
+/** Text-like fields that support equality, contains and empty/filled filters. */
+export const CONTAINS_FILTER_FIELD_TYPES: ReadonlySet<FieldType> = new Set([
+  'TEXT',
+  'TEXTAREA',
+  'URL',
+  'EMAIL',
+  'PHONE',
+  'IP_ADDRESS',
+]);
+
 /**
  * Shape of a single option on a DROPDOWN/MULTISELECT field. Stored as JSON
  * inside `AssetField.options.choices`. Label is free-form, slug is a
