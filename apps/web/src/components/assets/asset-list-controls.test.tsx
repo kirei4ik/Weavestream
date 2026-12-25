@@ -9,8 +9,10 @@ import {
   AssetFiltersButton,
   columnFilterCopy,
   fieldFilterChange,
+  fieldFilterChipLabel,
   fieldFilterClear,
   isServerFilterableField,
+  presenceFilterChipLabel,
 } from './asset-list-controls';
 
 jest.mock('../../lib/api', () => ({
@@ -79,14 +81,65 @@ describe('asset list controls', () => {
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Filter value' }), {
+    expect(screen.getByRole('radio', { name: 'Serial' })).toBeChecked();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Значение' }), {
       target: { value: 'SN-1' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Применить' }));
     expect(onApply).toHaveBeenCalledWith({ slug: 'serial', op: 'eq', value: 'SN-1' });
     fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Сбросить' }));
     expect(onClear).toHaveBeenCalled();
+  });
+
+  it('shows the active condition count and marks the chosen field and value', () => {
+    const status: LayoutFieldSummary = {
+      ...serial,
+      id: 'f-status',
+      name: 'Статус',
+      slug: 'status',
+      fieldType: 'DROPDOWN',
+      options: {
+        choices: [
+          { slug: 'v1', label: 'В эксплуатации' },
+          { slug: 'v2', label: 'На складе' },
+        ],
+      },
+    };
+    render(
+      <AssetFiltersButton
+        companyId="c-1"
+        fields={[serial, status]}
+        active
+        activeCount={2}
+        onApply={jest.fn()}
+        onClear={jest.fn()}
+      />,
+    );
+    const trigger = screen.getByRole('button', { name: 'Filters' });
+    expect(trigger).toHaveTextContent('2');
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('radio', { name: 'Статус' }));
+    expect(screen.getByRole('radio', { name: 'Статус' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Serial' })).not.toBeChecked();
+    expect(screen.getByRole('radio', { name: 'На складе' })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('radio', { name: 'На складе' }));
+    expect(screen.getByRole('radio', { name: 'На складе' })).toBeChecked();
+  });
+
+  it('builds human chip labels for dropdowns, references and presence', () => {
+    const status: LayoutFieldSummary = {
+      ...serial,
+      id: 'f-status',
+      name: 'Статус',
+      slug: 'status',
+      fieldType: 'DROPDOWN',
+      options: { choices: [{ slug: 'v1', label: 'В эксплуатации' }] },
+    };
+    expect(fieldFilterChipLabel('status', 'v1', [status])).toBe('Статус: В эксплуатации');
+    expect(fieldFilterChipLabel('serial', 'SN-1', [serial])).toBe('Serial: SN-1');
+    expect(fieldFilterChipLabel('owner', 'loc-1', [owner], 'Кабинет 305')).toBe('Owner: Кабинет 305');
+    expect(presenceFilterChipLabel('owner', 'empty', [owner])).toBe('Owner: пусто');
   });
 
   it('builds a single-field patch and skips types the server will not filter', () => {
@@ -163,18 +216,18 @@ describe('linked record lookup', () => {
     );
 
     await settleSearch();
-    expect(screen.getByRole('alert')).toHaveTextContent('Could not load linked records.');
-    expect(screen.queryByRole('button', { name: 'Hidden' })).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent('Не удалось загрузить связанные карточки.');
+    expect(screen.queryByRole('radio', { name: 'Hidden' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
     await settleSearch();
-    expect(screen.getByRole('alert')).toHaveTextContent('Could not load linked records.');
-    expect(screen.queryByRole('button', { name: 'Alpha' })).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent('Не удалось загрузить связанные карточки.');
+    expect(screen.queryByRole('radio', { name: 'Alpha' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
     await settleSearch();
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Alpha' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Alpha' })).toBeInTheDocument();
   });
 
   it('uses the column menu copy when a search is rejected', async () => {
@@ -199,6 +252,6 @@ describe('linked record lookup', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Не удалось загрузить связанные карточки.');
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
     await settleSearch();
-    expect(screen.getByRole('button', { name: 'Бета' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Бета' })).toBeInTheDocument();
   });
 });

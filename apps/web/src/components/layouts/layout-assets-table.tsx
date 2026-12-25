@@ -24,8 +24,10 @@ import {
   AssetColumnsButton,
   AssetFiltersButton,
   fieldFilterChange,
+  fieldFilterChipLabel,
   fieldFilterClear,
   isServerFilterableField,
+  presenceFilterChipLabel,
 } from '../assets/asset-list-controls';
 import { vaultLinkLabel } from '../../lib/vault-link';
 import {
@@ -379,6 +381,16 @@ export function LayoutAssetsTable({
     });
   }
 
+  const referenceNames = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const row of rows) {
+      for (const [id, ref] of Object.entries(row.references ?? {})) {
+        if (ref?.name) names.set(id, ref.name);
+      }
+    }
+    return names;
+  }, [rows]);
+
   const chips: FilterChipItem[] = [
     ...terms.map((term, i) => ({
       key: `q:${term}`,
@@ -393,12 +405,12 @@ export function LayoutAssetsTable({
       : []),
     ...Object.entries(serverList?.fieldFilters ?? {}).map(([slug, value]) => ({
       key: `field:${slug}`,
-      label: `${slug}: ${value}`,
+      label: fieldFilterChipLabel(slug, value, layoutFields, referenceNames.get(value)),
       onRemove: () => pushParams({ [`field.${slug}`]: null }),
     })),
     ...Object.entries(serverList?.presenceFilters ?? {}).map(([slug, op]) => ({
       key: `op:${slug}`,
-      label: `${slug}: ${op === 'empty' ? 'empty' : 'filled'}`,
+      label: presenceFilterChipLabel(slug, op, layoutFields),
       onRemove: () => pushParams({ [`op.${slug}`]: null }),
     })),
   ];
@@ -565,6 +577,10 @@ export function LayoutAssetsTable({
               companyId={serverList.companyId}
               fields={layoutFields.filter((field) => isServerFilterableField(field))}
               active={serverFiltered}
+              activeCount={
+                Object.keys(serverList.fieldFilters).length +
+                Object.keys(serverList.presenceFilters).length
+              }
               onApply={(draft) => pushParams(fieldFilterChange(draft))}
               onClear={() => {
                 const next: Record<string, string | null> = { cursor: null };

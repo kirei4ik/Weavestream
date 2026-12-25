@@ -49,7 +49,9 @@ import {
   AssetColumnsButton,
   AssetFiltersButton,
   fieldFilterChange,
+  fieldFilterChipLabel,
   fieldFilterClear,
+  presenceFilterChipLabel,
   isServerFilterableField,
 } from '../../../../../components/assets/asset-list-controls';
 
@@ -359,6 +361,16 @@ export function AssetsTable({
     );
   }
 
+  const referenceNames = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const row of rows) {
+      for (const [id, ref] of Object.entries(row.references ?? {})) {
+        if (ref?.name) names.set(id, ref.name);
+      }
+    }
+    return names;
+  }, [rows]);
+
   const chips: FilterChipItem[] = [
     ...terms.map((term, i) => ({
       key: `q:${term}`,
@@ -376,12 +388,12 @@ export function AssetsTable({
       : []),
     ...Object.entries(fieldFilters).map(([k, v]) => ({
       key: `field:${k}`,
-      label: `${k}: ${v}`,
+      label: fieldFilterChipLabel(k, v, filterFields, referenceNames.get(v)),
       onRemove: () => removeFieldFilter(k),
     })),
     ...Object.entries(presenceFilters).map(([k, op]) => ({
       key: `op:${k}`,
-      label: `${k}: ${op === 'empty' ? 'empty' : 'filled'}`,
+      label: presenceFilterChipLabel(k, op, filterFields),
       onRemove: () => removeFieldFilter(k),
     })),
   ];
@@ -660,6 +672,7 @@ export function AssetsTable({
           companyId={companyId}
           fields={filterFields.filter((field) => isServerFilterableField(field))}
           active={Object.keys(fieldFilters).length + Object.keys(presenceFilters).length > 0}
+          activeCount={Object.keys(fieldFilters).length + Object.keys(presenceFilters).length}
           onApply={(draft) => pushParams(fieldFilterChange(draft))}
           onClear={() => {
             const next: Record<string, string | null> = { cursor: null };

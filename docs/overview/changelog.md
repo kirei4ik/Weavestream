@@ -34,6 +34,7 @@ All notable changes to Weavestream are documented here. The format follows [Keep
 
 ### Fixed
 
+- **List filters show their selection clearly.** The Filters menu offers fields as radio choices, highlights the chosen field and value, shows a count badge on an active filter, and renders applied chips with field names and resolved room/record names instead of UUIDs. Dropdown and reference choices use the shared radio controls; on phones the menu opens as a bottom sheet.
 - **The label print screen is simplified around the two stocked roll sizes.** The roll is the default layout with only 57×39 and 30×20; the single-per-page layout is removed, A4 sheets and the printed worklist stay as secondary formats. On 30×20 the full composition is hidden and the short one is used automatically. The driver instruction moved to the knowledge-base article.
 - **All assets can filter by a field that exists only on some layouts, such as «Местоположение».** The filter menu now offers every compatible field across layouts, so a room can be selected across computers, peripherals, servers and network gear before printing all of their labels. A field with conflicting definitions on different layouts stays excluded.
 - **Label printing no longer prints the app shell above the stickers.** When printing a thermal roll page, the narrow page width matched the mobile layout and the shell header was printed along with each label; the shell is now hidden and its scroll container released for label pages only, while ordinary pages keep their shell.

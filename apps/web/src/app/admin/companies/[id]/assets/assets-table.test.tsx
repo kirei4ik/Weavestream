@@ -149,7 +149,7 @@ describe('AssetsTable cross-layout filters', () => {
     ]);
     renderTable([makeRow('a-1', 'Laptop', devicesWithLocation)], [devicesWithLocation, people]);
     fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
-    expect(screen.getByRole('option', { name: 'Location' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Location' })).toBeInTheDocument();
   });
 });
 

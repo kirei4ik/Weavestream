@@ -790,7 +790,7 @@ describe('LayoutAssetsTable bulk selection', () => {
     expect(screen.queryByRole('checkbox', { name: 'Show Label status' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Columns' }));
     fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
-    expect(screen.queryByRole('option', { name: 'Label status' })).toBeNull();
+    expect(screen.queryByRole('radio', { name: 'Label status' })).toBeNull();
 
     rerender(
       <ToastProvider>

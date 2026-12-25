@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { LayoutFieldSummary } from '@weavestream/shared';
-import { Icon } from '../ui';
+import { Btn, Icon } from '../ui';
 import {
   AssetFilterEditor,
   activeFieldFilter,
@@ -67,7 +67,7 @@ function AssetColumnFilterButton({
   const updatePosition = useCallback(() => {
     const rect = buttonRef.current?.getBoundingClientRect();
     if (!rect || typeof window === 'undefined') return;
-    const width = Math.min(260, window.innerWidth - 24);
+    const width = Math.min(300, window.innerWidth - 24);
     const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
     const estimated = 240;
     let top = rect.bottom + 4;
@@ -187,9 +187,11 @@ function AssetColumnFilterButton({
                 onChange={setDraft}
                 copy={columnFilterCopy}
               />
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <Btn
                   type="button"
+                  kind="primary"
+                  size="sm"
                   disabled={draft.op === 'eq' && draft.value.trim() === ''}
                   onClick={() => {
                     onApply(draft);
@@ -197,9 +199,11 @@ function AssetColumnFilterButton({
                   }}
                 >
                   Применить
-                </button>
-                <button
+                </Btn>
+                <Btn
                   type="button"
+                  kind="outline"
+                  size="sm"
                   disabled={!active}
                   onClick={() => {
                     onClear();
@@ -207,7 +211,7 @@ function AssetColumnFilterButton({
                   }}
                 >
                   Сбросить
-                </button>
+                </Btn>
               </div>
             </div>,
             document.body,
